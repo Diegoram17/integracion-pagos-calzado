@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 // Carro de compra: ver, agregar y cambiar cantidades
-class Carro extends CI_Controller {
+class Carro extends MY_Controller {
 
 	public function __construct()
 	{

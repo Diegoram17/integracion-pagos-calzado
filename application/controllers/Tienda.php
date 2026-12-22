@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 // Portada con el catálogo y página de cada producto
-class Tienda extends CI_Controller {
+class Tienda extends MY_Controller {
 
 	public function __construct()
 	{

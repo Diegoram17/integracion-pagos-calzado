@@ -4,6 +4,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // PLANTILLA: copia este archivo como database.php (en esta misma carpeta)
 // y pon ahi tu usuario y contrasena. No escribas claves reales aqui:
 // este archivo se sube a GitHub; database.php no.
+// En internet no se edita: los datos llegan en variables de entorno.
+// Si una variable no existe, se usa el valor de XAMPP.
 
 /*
 | -------------------------------------------------------------------
@@ -79,10 +81,11 @@ $query_builder = TRUE;
 
 $db['default'] = array(
 	'dsn'	=> '',
-	'hostname' => 'localhost',
-	'username' => 'root',
-	'password' => '',
-	'database' => 'impulso90',
+	'hostname' => getenv('DB_HOST') ?: 'localhost',
+	'port'     => (int) (getenv('DB_PORT') ?: 3306),
+	'username' => getenv('DB_USUARIO') ?: 'root',
+	'password' => getenv('DB_CONTRASENA') ?: '',
+	'database' => getenv('DB_NOMBRE') ?: 'impulso90',
 	'dbdriver' => 'mysqli',
 	'dbprefix' => '',
 	'pconnect' => FALSE,

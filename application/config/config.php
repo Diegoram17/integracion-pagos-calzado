@@ -23,7 +23,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 | a PHP script and you can easily do that on your own.
 |
 */
-$config['base_url'] = 'http://localhost/integracion-pagos-calzado/';
+// Sin la variable BASE_URL se usa la dirección de XAMPP. Debe terminar en /
+$config['base_url'] = getenv('BASE_URL') ?: 'http://localhost/integracion-pagos-calzado/';
 
 /*
 |--------------------------------------------------------------------------
@@ -225,7 +226,8 @@ $config['allow_get_array'] = TRUE;
 | your log files will fill up very fast.
 |
 */
-$config['log_threshold'] = 0;
+// En producción los errores no se muestran, pero sí se registran
+$config['log_threshold'] = (ENVIRONMENT === 'production') ? 1 : 0;
 
 /*
 |--------------------------------------------------------------------------
@@ -411,7 +413,8 @@ $config['sess_regenerate_destroy'] = FALSE;
 $config['cookie_prefix']	= '';
 $config['cookie_domain']	= '';
 $config['cookie_path']		= '/';
-$config['cookie_secure']	= FALSE;
+// Con HTTPS, el navegador solo envía las cookies por conexión cifrada
+$config['cookie_secure']	= (strpos($config['base_url'], 'https://') === 0);
 $config['cookie_httponly'] 	= TRUE;
 $config['cookie_samesite'] 	= 'Lax';
 

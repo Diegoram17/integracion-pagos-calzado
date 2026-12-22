@@ -1,0 +1,21 @@
+# Archivos que no se copian al servidor
+
+# Historial y notas del proyecto
+.git
+.gitignore
+.dockerignore
+.editorconfig
+Dockerfile
+*.md
+
+# Copias locales con claves
+application/config/database.php
+application/config/pagos.php
+
+# La base se importa aparte
+database
+
+# Registros y sesiones de esta computadora
+application/logs/*.php
+application/logs/*.log
+application/cache/sessions/ci_session*

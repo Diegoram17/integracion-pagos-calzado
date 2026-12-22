@@ -53,7 +53,8 @@
  *
  * NOTE: If you change these, also change the error_reporting() code below
  */
-	define('ENVIRONMENT', isset($_SERVER['CI_ENV']) ? $_SERVER['CI_ENV'] : 'development');
+	// getenv() también lee las variables de Docker, que pueden no estar en $_SERVER
+	define('ENVIRONMENT', getenv('CI_ENV') ?: 'development');
 
 // Hora de Lima para todas las fechas de PHP
 date_default_timezone_set('America/Lima');
