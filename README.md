@@ -102,6 +102,7 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
    | `DB_NOMBRE` | `impulso90` |
    | `DB_USUARIO` | `tienda` |
    | `DB_CONTRASENA` | La contraseña del paso 2 |
+   | `CLAVE_SITIO` | Un texto secreto, largo y al azar |
 
 4. Despliega. Después, cada cambio en `main` actualiza la tienda.
 
@@ -116,6 +117,10 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
 - **Cada pedido se abre con un token secreto**, no con su número.
 - **Los formularios usan protección CSRF** y los textos se escapan al mostrarlos.
 - **No se piden ni guardan datos de tarjeta.**
+- **Un límite de pedidos por conexión** evita que un programa llene la base.
+
+La revisión completa y los pasos de respaldo están en
+[docs/seguridad.md](docs/seguridad.md).
 
 ## Dónde está cada cosa
 

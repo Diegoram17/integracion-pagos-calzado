@@ -147,6 +147,16 @@ CREATE TABLE eventos_pago (
   CONSTRAINT fk_eventos_pago FOREIGN KEY (pago_id) REFERENCES pagos (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Pedidos recientes de cada conexión, para limitar los abusos
+CREATE TABLE intentos_pedido (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  huella CHAR(64) NOT NULL, -- resumen de la IP, nunca la IP
+  creado_en DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_intentos_huella (huella, creado_en),
+  KEY ix_intentos_creado (creado_en)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Imita a una pasarela. Sin llaves foráneas: una real sería externa
 CREATE TABLE simulador_pasarela (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
