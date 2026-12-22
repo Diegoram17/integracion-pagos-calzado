@@ -13,6 +13,9 @@ $campos = array(
 	<div class="row g-4 g-lg-5">
 		<section class="col-lg-8">
 			<h1 class="subtitulo">Ingresa tus datos para continuar</h1>
+			<?php if ($aviso !== ''): ?>
+				<div class="alert alert-danger" role="alert"><?= html_escape($aviso) ?></div>
+			<?php endif; ?>
 			<?= form_open('pedido/crear', array('class' => 'caja', 'novalidate' => 'novalidate')) ?>
 				<?php foreach ($campos as $campo => $info): ?>
 					<?php $error = form_error($campo, '<div class="invalid-feedback" id="error-'.$campo.'">', '</div>'); ?>

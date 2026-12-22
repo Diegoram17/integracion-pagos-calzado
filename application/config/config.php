@@ -328,7 +328,8 @@ $config['cache_query_string'] = FALSE;
 | https://codeigniter.com/userguide3/libraries/encryption.html
 |
 */
-$config['encryption_key'] = '';
+// Clave secreta del sitio. En internet llega en la variable CLAVE_SITIO
+$config['encryption_key'] = getenv('CLAVE_SITIO') ?: 'solo-para-xampp';
 
 /*
 |--------------------------------------------------------------------------

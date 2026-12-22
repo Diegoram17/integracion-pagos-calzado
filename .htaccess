@@ -1,0 +1,26 @@
+# Seguridad del sitio. Funciona igual en XAMPP y en Docker
+
+# No mostrar la lista de archivos de una carpeta
+Options -Indexes
+
+# 403 para carpetas ocultas (.git), copias de la base y archivos del proyecto
+RedirectMatch 403 "(?i)/\."
+RedirectMatch 403 "(?i)\.(sql|md|log|lock|bak)$"
+RedirectMatch 403 "(?i)/(Dockerfile|composer\.json)$"
+
+# Solo se carga código, estilos e imágenes de la propia tienda.
+# Los estilos en línea se permiten por las páginas de error de CodeIgniter
+Header always set Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+# Ninguna otra web puede mostrar la tienda dentro de la suya
+Header always set X-Frame-Options "DENY"
+
+# El navegador respeta el tipo de cada archivo
+Header always set X-Content-Type-Options "nosniff"
+
+# A otras webs no se les informa la dirección completa.
+# La página del pedido ya envía una regla más estricta, que se conserva
+Header setifempty Referrer-Policy "strict-origin-when-cross-origin"
+
+# Con HTTPS, el navegador no vuelve a usar HTTP durante un año
+Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTP:X-Forwarded-Proto} == 'https'"

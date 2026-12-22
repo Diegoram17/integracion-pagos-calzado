@@ -20,6 +20,22 @@ class MY_Log extends CI_Log {
 			return FALSE;
 		}
 
-		return error_log($level.' --> '.$msg);
+		return error_log($level.' --> '.$this->_sin_datos($msg));
+	}
+
+	// Una consulta fallida puede traer nombre, correo o celular del cliente.
+	// Se conserva el motivo del error y se quitan la consulta y los valores
+	private function _sin_datos($msg)
+	{
+		$msg = (string) $msg;
+
+		if (strpos($msg, 'Query error: ') !== 0)
+		{
+			return $msg;
+		}
+
+		$msg = explode(' - Invalid query: ', $msg, 2)[0];
+
+		return preg_replace("/(entry|value:?) '.*'(?= for )/s", "$1 '...'", $msg);
 	}
 }

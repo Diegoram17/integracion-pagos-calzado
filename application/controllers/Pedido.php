@@ -7,7 +7,7 @@ class Pedido extends MY_Controller {
 	public function __construct()
 	{
 		parent::__construct();
-		$this->load->model(array('Producto_model', 'Pedido_model'));
+		$this->load->model(array('Producto_model', 'Pedido_model', 'Intento_model'));
 	}
 
 	// Paso 2: pide los datos del comprador
@@ -37,6 +37,15 @@ class Pedido extends MY_Controller {
 		{
 			// Muestra cada error y conserva lo escrito
 			$this->_ver_datos($lineas, $comprador);
+			return;
+		}
+
+		// Evita que un programa llene la base de pedidos
+		if ( ! $this->Intento_model->permitir())
+		{
+			$this->output->set_status_header(429);
+			$this->_ver_datos($lineas, $comprador,
+				'Creaste muchos pedidos en poco tiempo. Espera unos minutos e intenta de nuevo.');
 			return;
 		}
 
@@ -91,13 +100,14 @@ class Pedido extends MY_Controller {
 		return $lineas;
 	}
 
-	private function _ver_datos($lineas, $comprador)
+	private function _ver_datos($lineas, $comprador, $aviso = '')
 	{
 		$this->load->view('pedido/datos', array(
 			'titulo'    => 'Tus datos',
 			'paso'      => 2,
 			'lineas'    => $lineas,
-			'comprador' => $comprador
+			'comprador' => $comprador,
+			'aviso'     => $aviso
 		));
 	}
 
