@@ -7,6 +7,7 @@
 .editorconfig
 Dockerfile
 *.md
+docs
 
 # Copias locales con claves
 application/config/database.php

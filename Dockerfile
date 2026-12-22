@@ -1,9 +1,11 @@
 # Servidor de la tienda: PHP 8.2 con Apache
 FROM php:8.2-apache
 
-# Extensión para conectarse a MySQL y ajustes de PHP para producción
+# Extensión para conectarse a MySQL y ajustes de PHP para producción.
+# expose_php = Off evita anunciar la versión de PHP
 RUN docker-php-ext-install mysqli \
-    && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+    && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" \
+    && echo "expose_php = Off" > "$PHP_INI_DIR/conf.d/tienda.ini"
 
 # CI_ENV=production oculta los errores. PORT es el puerto donde escucha Apache;
 # el servicio de internet puede cambiarlo
