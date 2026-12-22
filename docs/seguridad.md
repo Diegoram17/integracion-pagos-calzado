@@ -45,8 +45,8 @@ subas a GitHub**. Los comandos son para PowerShell, con Docker abierto.
 
 3. **Quita el acceso público.**
 
-Estos pasos se ensayaron con una base temporal. Falta hacerlos con la base
-publicada.
+Probado el 22 de diciembre de 2026 con la base publicada: se restauraron los 12
+productos y el pedido que tenía la tienda.
 
 ## Probar el respaldo
 
