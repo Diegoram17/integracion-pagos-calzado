@@ -1,0 +1,153 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+// Crea y muestra los pedidos
+class Pedido extends CI_Controller {
+
+	public function __construct()
+	{
+		parent::__construct();
+		$this->load->model(array('Producto_model', 'Pedido_model'));
+	}
+
+	// Paso 2: pide los datos del comprador
+	public function datos()
+	{
+		$this->_ver_datos($this->_lineas_listas(), array('nombre' => '', 'correo' => '', 'telefono' => ''));
+	}
+
+	// Recibe los datos, crea el pedido y pasa al paso 3
+	public function crear()
+	{
+		if ($this->input->method() !== 'post')
+		{
+			redirect('pedido/datos');
+		}
+
+		// El carro solo aporta tallas y cantidades; los precios salen de la base.
+		// Un precio o total enviado por el navegador se ignora.
+		$lineas = $this->_lineas_listas();
+		$comprador = array(
+			'nombre'   => $this->_leer_texto('nombre'),
+			'correo'   => $this->_leer_texto('correo'),
+			'telefono' => str_replace(' ', '', $this->_leer_texto('telefono'))
+		);
+
+		if ( ! $this->_validar_comprador($comprador))
+		{
+			// Muestra cada error y conserva lo escrito
+			$this->_ver_datos($lineas, $comprador);
+			return;
+		}
+
+		$token = $this->Pedido_model->crear($comprador, $this->_armar_items($lineas));
+
+		if ($token === FALSE)
+		{
+			show_error('No se pudo guardar el pedido. Intenta de nuevo.', 500, 'Error');
+		}
+
+		$this->carro_compra->vaciar();
+
+		// 303: recargar la página del pedido no vuelve a enviar el formulario
+		redirect('pedido/ver/'.$token, 'location', 303);
+	}
+
+	// Paso 3: muestra el pedido y las formas de pago, usando su token secreto
+	public function ver($token = '')
+	{
+		$pedido = $this->Pedido_model->obtener_por_token($token);
+
+		if ($pedido === NULL)
+		{
+			show_404();
+		}
+
+		// El token va en la dirección: no se comparte, no se indexa ni se guarda
+		$this->output
+			->set_header('Referrer-Policy: no-referrer')
+			->set_header('X-Robots-Tag: noindex, nofollow')
+			->set_header('Cache-Control: no-store');
+
+		$this->load->view('pedido/ver', array(
+			'titulo'  => 'Pedido '.$pedido->codigo,
+			'paso'    => 3,
+			'privada' => TRUE,
+			'pedido'  => $pedido,
+			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
+		));
+	}
+
+	// Líneas del carro. Si está vacío o falta stock, vuelve al carro, que explica el problema
+	private function _lineas_listas()
+	{
+		$lineas = $this->carro_compra->lineas($this->Producto_model->obtener_activos());
+
+		if (empty($lineas) OR array_filter(array_column($lineas, 'problema')))
+		{
+			redirect('carro', 'location', 303);
+		}
+
+		return $lineas;
+	}
+
+	private function _ver_datos($lineas, $comprador)
+	{
+		$this->load->view('pedido/datos', array(
+			'titulo'    => 'Tus datos',
+			'paso'      => 2,
+			'lineas'    => $lineas,
+			'comprador' => $comprador
+		));
+	}
+
+	// Lee un campo de texto y quita los espacios de los extremos
+	private function _leer_texto($campo)
+	{
+		$valor = $this->input->post($campo);
+		return is_string($valor) ? trim($valor) : '';
+	}
+
+	// Copia los datos del momento para guardarlos en el detalle
+	private function _armar_items($lineas)
+	{
+		$items = array();
+
+		foreach ($lineas as $linea)
+		{
+			$items[] = array(
+				'producto_talla_id' => $linea['talla']->id,
+				'marca'             => $linea['producto']->marca,
+				'nombre_producto'   => $linea['producto']->nombre,
+				'genero'            => $linea['talla']->genero,
+				'talla'             => $linea['talla']->talla,
+				'cantidad'          => $linea['cantidad'],
+				'precio'            => $linea['producto']->precio
+			);
+		}
+
+		return $items;
+	}
+
+	// Revisa nombre, correo y celular
+	private function _validar_comprador($comprador)
+	{
+		$this->load->library('form_validation');
+		$this->form_validation->set_data($comprador);
+
+		$this->form_validation->set_rules('nombre', 'nombre', 'required|min_length[3]|max_length[100]');
+		$this->form_validation->set_rules('correo', 'correo', 'required|max_length[150]|valid_email');
+		$this->form_validation->set_rules('telefono', 'celular',
+			array('required', 'regex_match[/\A9[0-9]{8}\z/]'));
+
+		$this->form_validation->set_message(array(
+			'required'    => 'Escribe tu {field}.',
+			'min_length'  => 'El {field} debe tener al menos {param} caracteres.',
+			'max_length'  => 'El {field} no puede pasar de {param} caracteres.',
+			'valid_email' => 'Escribe un correo válido, como nombre@correo.com.',
+			'regex_match' => 'El celular debe tener 9 dígitos y empezar en 9.'
+		));
+
+		return $this->form_validation->run();
+	}
+}
