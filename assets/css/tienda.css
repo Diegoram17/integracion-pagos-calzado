@@ -158,12 +158,16 @@ p.panel-lista { padding-top: 1.25rem; }
 .caja .totales { margin-bottom: 1.25rem; }
 .caja > .totales:first-child { padding-top: 0; border-top: 0; }
 .caja > .totales:last-child { margin-bottom: 0; }
-.medio { display: flex; align-items: center; gap: 1rem; margin-bottom: .75rem; }
-.medio .form-check-input { flex: 0 0 auto; margin: 0; }
-.medio svg { flex: 0 0 auto; }
-.medio small { display: block; color: var(--gris); font-size: .9375rem; }
-.medios .medio:not(.medio-inactivo) { cursor: pointer; }
-.medio:has(input:checked) { border-color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }
+.medio { margin-bottom: .75rem; padding: 0; scroll-margin: 5.25rem 0 1rem; }
+.medio-titulo { display: flex; align-items: center; gap: 1rem; padding: 1.25rem; }
+/* Solo se despliega la forma de pago elegida; funciona también sin JavaScript */
+.medio-cuerpo { display: none; padding: 0 1.25rem 1.25rem; }
+.medio:has([name="medio"]:checked) .medio-cuerpo { display: block; }
+.medio-titulo .form-check-input { flex: 0 0 auto; margin: 0; }
+.medio-titulo svg { flex: 0 0 auto; }
+.medio-titulo small { display: block; color: var(--gris); font-size: .9375rem; }
+.medio:not(.medio-inactivo) .medio-titulo { cursor: pointer; }
+.medio:has([name="medio"]:checked) { border-color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }
 .medio-inactivo { background: var(--foto); color: var(--gris); }
 
 /* Pago con QR en curso y panel de práctica */

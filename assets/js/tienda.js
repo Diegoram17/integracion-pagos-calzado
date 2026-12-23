@@ -170,13 +170,16 @@
 	var reloj = document.getElementById('tiempo-qr');
 
 	if (formulario) {
-		formulario.addEventListener('submit', function () {
-			document.querySelector('button[form="form-pago"]').disabled = true;
-		});
+		// QR y Mercado Pago tienen cada uno su botón
+		var apagar = function (si) {
+			document.querySelectorAll('button[form="form-pago"]').forEach(function (boton) { boton.disabled = si; });
+		};
+
+		formulario.addEventListener('submit', function () { apagar(true); });
 
 		// Al volver con el botón Atrás, el navegador puede conservar el botón apagado
 		window.addEventListener('pageshow', function () {
-			document.querySelector('button[form="form-pago"]').disabled = false;
+			apagar(false);
 		});
 	}
 
@@ -234,10 +237,10 @@
 	if (!formulario || !caja) return;
 
 	var aviso = document.getElementById('aviso-tarjeta');
-	var boton = document.querySelector('button[form="form-pago"]');
 	var yape = document.getElementById('yape');
 	var creado = false;
 	var sdk = null;
+	var tocado = false; // al abrir la página no se desliza: arriba puede haber un aviso
 
 	// Mercado Pago se carga una sola vez, y solo si el cliente elige tarjeta o Yape
 	function cargar() {
@@ -278,7 +281,7 @@
 				}
 			},
 			callbacks: {
-				onReady: function () { avisar(''); },
+				onReady: function () { avisar(''); acompanar(); },
 				onError: function (error) { if (error.type === 'critical') fallo(); },
 				onSubmit: function (datos, extra) {
 					formulario.elements.marca.value = datos.payment_method_id;
@@ -333,21 +336,40 @@
 		}
 	});
 
+	// Si la opción desplegada no se ve completa, desliza la página hasta ella
+	function mostrar() {
+		var opcion = tocado && document.querySelector('.medio:has([name="medio"]:checked)');
+
+		if (opcion) {
+			opcion.scrollIntoView({ block: opcion.offsetHeight > window.innerHeight - 100 ? 'start' : 'nearest' });
+		}
+	}
+
+	// El formulario de tarjeta sigue creciendo un momento después de cargar.
+	// Se acompaña solo 2 segundos, para no mover la página mientras el cliente escribe
+	function acompanar() {
+		var vigia = new ResizeObserver(mostrar);
+		vigia.observe(caja);
+		setTimeout(function () { vigia.disconnect(); mostrar(); }, 2000);
+	}
+
 	function elegir() {
 		var medio = formulario.elements.medio.value;
-
-		caja.hidden = medio !== 'TARJETA';
-		yape.hidden = medio !== 'YAPE';
-		boton.hidden = medio === 'TARJETA' || medio === 'YAPE'; // traen su propio botón
 
 		if (medio === 'YAPE') cargar().catch(function () {});
 
 		if (medio !== 'TARJETA' || creado) return;
 		creado = true;
+		avisar('Cargando el formulario de Mercado Pago.');
 		cargar().then(crear).catch(fallo);
 	}
 
-	formulario.addEventListener('change', elegir);
+	document.querySelector('.medios').addEventListener('change', function (evento) {
+		if (evento.target.name !== 'medio') return; // campos de los formularios de adentro
+		tocado = true;
+		elegir();
+		mostrar();
+	});
 
 	// Al volver con el botón Atrás, el token ya se usó: se empieza de nuevo
 	window.addEventListener('pageshow', function (evento) {
