@@ -162,7 +162,21 @@ p.panel-lista { padding-top: 1.25rem; }
 .medio .form-check-input { flex: 0 0 auto; margin: 0; }
 .medio svg { flex: 0 0 auto; }
 .medio small { display: block; color: var(--gris); font-size: .9375rem; }
-.medios:disabled .medio { background: var(--foto); }
+.medios .medio:not(.medio-inactivo) { cursor: pointer; }
+.medio:has(input:checked) { border-color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }
+.medio-inactivo { background: var(--foto); color: var(--gris); }
+
+/* Pago con QR en curso y panel de práctica */
+.pago-qr { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1.5rem; }
+.pago-qr img { width: 15rem; max-width: 100%; height: auto; border: 1px solid var(--linea); border-radius: .5rem; }
+.pago-qr dl { margin: 0; }
+.pago-qr dt { color: var(--gris); font-size: .9375rem; font-weight: 400; }
+.pago-qr dd { margin-bottom: .75rem; font-weight: 600; }
+.pago-qr .monto { font-size: 1.5rem; }
+.practica { margin-top: 1rem; border-style: dashed; }
+@media (max-width: 575.98px) {
+	.pago-qr { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+}
 .texto-error { margin: .5rem 0 0; color: var(--error); font-size: .9375rem; }
 
 .btn-principal { --bs-btn-color: #fff; --bs-btn-bg: var(--azul); --bs-btn-border-color: var(--azul);

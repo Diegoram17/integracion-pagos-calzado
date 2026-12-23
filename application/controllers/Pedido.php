@@ -7,7 +7,7 @@ class Pedido extends MY_Controller {
 	public function __construct()
 	{
 		parent::__construct();
-		$this->load->model(array('Producto_model', 'Pedido_model', 'Intento_model'));
+		$this->load->model(array('Producto_model', 'Pedido_model', 'Intento_model', 'Pago_model'));
 	}
 
 	// Paso 2: pide los datos del comprador
@@ -72,6 +72,97 @@ class Pedido extends MY_Controller {
 			show_404();
 		}
 
+		$this->_ver_pedido($pedido);
+	}
+
+	// Inicia el pago. El token viaja en el formulario, no en la dirección
+	public function pagar()
+	{
+		$pedido = $this->_pedido_enviado();
+
+		if ($this->input->post('medio') !== 'QR')
+		{
+			$this->output->set_status_header(422);
+			$this->_ver_pedido($pedido, 'Elige una forma de pago disponible.');
+			return;
+		}
+
+		$resultado = $this->Pago_model->iniciar_qr($pedido->id);
+
+		if ( ! $resultado['exito'])
+		{
+			$this->output->set_status_header(409);
+			$this->_ver_pedido($this->Pedido_model->obtener_por_token($pedido->token), $resultado['mensaje']);
+			return;
+		}
+
+		// 303: recargar la página no vuelve a iniciar el pago
+		redirect('pedido/ver/'.$pedido->token, 'location', 303);
+	}
+
+	// Panel de práctica: hace de cliente que paga desde su banco.
+	// Solo avisa al banco simulado; no cambia el pedido ni el pago
+	public function simular()
+	{
+		if ( ! $this->_en_simulador())
+		{
+			show_404();
+		}
+
+		$pedido = $this->_pedido_enviado();
+		$pago = $this->Pago_model->ultimo($pedido->id);
+		$importe = $this->input->post('importe');
+
+		if ( ! $pago OR $pago->metodo !== 'QR' OR ! $pago->codigo_externo OR ! in_array($importe, array('correcto', 'distinto'), TRUE))
+		{
+			show_404();
+		}
+
+		$resultado = $this->banco_qr->simular_pago($pago->codigo_externo, $importe === 'correcto' ? $pago->monto : '1.00');
+
+		if ( ! $resultado['exito'])
+		{
+			$this->output->set_status_header(409);
+			$this->_ver_pedido($pedido, $resultado['mensaje']);
+			return;
+		}
+
+		redirect('pedido/ver/'.$pedido->token, 'location', 303);
+	}
+
+	// Pedido del formulario enviado. Solo acepta POST, que CodeIgniter revisa con CSRF
+	private function _pedido_enviado()
+	{
+		$pedido = $this->input->method() === 'post'
+			? $this->Pedido_model->obtener_por_token($this->input->post('token'))
+			: NULL;
+
+		if ($pedido === NULL)
+		{
+			show_404();
+		}
+
+		return $pedido;
+	}
+
+	private function _en_simulador()
+	{
+		return $this->config->item('modo_qr') === 'SIMULADOR';
+	}
+
+	private function _ver_pedido($pedido, $aviso = '')
+	{
+		$this->Reserva_model->liberar_vencidas();
+		$pago = $this->Pago_model->ultimo($pedido->id);
+		$banco = NULL;
+
+		// Lo que sabe el banco simulado, solo para el panel de práctica
+		if ($pago && $pago->codigo_externo && $this->_en_simulador())
+		{
+			$consulta = $this->banco_qr->consultar($pago->codigo_externo);
+			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
+		}
+
 		// El token va en la dirección: no se comparte, no se indexa ni se guarda
 		$this->output
 			->set_header('Referrer-Policy: no-referrer')
@@ -83,6 +174,9 @@ class Pedido extends MY_Controller {
 			'paso'    => 3,
 			'privada' => TRUE,
 			'pedido'  => $pedido,
+			'pago'    => $pago,
+			'banco'   => $banco,
+			'aviso'   => $aviso,
 			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
 		));
 	}

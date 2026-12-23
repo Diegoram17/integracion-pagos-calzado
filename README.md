@@ -1,41 +1,70 @@
 # Impulso 90
 
-> Proyecto educativo: imágenes referenciales generadas con IA, sin ventas reales ni relación con las marcas mencionadas.
+[![Pruebas](https://github.com/Diegoram17/integracion-pagos-calzado/actions/workflows/pruebas.yml/badge.svg?branch=main)](https://github.com/Diegoram17/integracion-pagos-calzado/actions/workflows/pruebas.yml)
+![PHP 8.2](https://img.shields.io/badge/PHP-8.2-777bb4?logo=php&logoColor=white)
+![CodeIgniter 3](https://img.shields.io/badge/CodeIgniter-3.1.13-ef4223?logo=codeigniter&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8.4-4479a1?logo=mysql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Railway-2496ed?logo=docker&logoColor=white)
 
-Tienda web de zapatillas de running hecha con CodeIgniter 3. El objetivo es
-aprender a integrar pagos con QR y tarjeta cuidando el stock, los precios y la
-seguridad.
+Tienda web de zapatillas de running. El objetivo es aprender a integrar pagos
+con QR y tarjeta cuidando tres cosas: que el stock nunca se venda dos veces, que
+el precio lo decida el servidor y que ningún pago se confirme sin validarlo.
 
-**Tienda en línea:** https://integracion-pagos-calzado-production.up.railway.app
+**[Ver la tienda en línea](https://integracion-pagos-calzado-production.up.railway.app)** · **[Ver el plan de trabajo](https://github.com/users/Diegoram17/projects/5)**
 
-La primera visita puede demorar, porque el servidor se duerme cuando nadie lo
-usa. Si no carga, espera unos segundos y recarga. Usa datos inventados para
-probar la compra.
+La primera visita puede demorar unos segundos, porque el servidor se duerme
+cuando nadie lo usa. Usa datos inventados para probar la compra.
 
 ![Portada con el catálogo y sus filtros](docs/capturas/portada.png)
 
-![Página de un producto](docs/capturas/producto.png)
+## Contenido
 
-## Estado
+- [Funciones](#funciones)
+- [Cómo funciona el pago](#cómo-funciona-el-pago)
+- [Arquitectura](#arquitectura)
+- [Decisiones técnicas](#decisiones-técnicas)
+- [Seguridad](#seguridad)
+- [Instalación con XAMPP](#instalación-con-xampp)
+- [Despliegue en Railway](#despliegue-en-railway)
+- [Pruebas](#pruebas)
+- [Estructura](#estructura)
 
-- [x] Catálogo con filtros por género, talla, marca, categoría y precio
-- [x] Detalle del producto con varias vistas y foto ampliada
-- [x] Carro con panel lateral
-- [x] Compra en tres pasos: carro, datos y pago
-- [x] Tienda publicada en Railway, con HTTPS
-- [ ] Pago con QR (simulador)
-- [ ] Pago con tarjeta (simulador)
-- [ ] Reserva de stock por 5 minutos al iniciar el pago
-- [ ] Confirmación del pago por webhook firmado
-- [ ] Panel del administrador
+## Funciones
 
-Hoy los pedidos se crean y quedan en `PENDIENTE`. Los botones de pago se ven,
-pero todavía están desactivados.
+- **Catálogo** con filtros por género, talla, marca, categoría y precio.
+- **Producto** con varias vistas, foto ampliada y stock por talla.
+- **Carro** con panel lateral. También funciona sin JavaScript.
+- **Compra en tres pasos:** carro, datos y pago, con el IGV desglosado.
+- **Pago con QR** en un banco simulado, sin mover dinero.
+- **Reserva de stock** por 5 minutos al iniciar el pago.
 
-## Tecnologías
+| Producto | Pago con QR |
+|---|---|
+| ![Página de un producto](docs/capturas/producto.png) | ![Pago con QR, con su importe y el tiempo restante](docs/capturas/pago-qr.png) |
 
-PHP 8.2, CodeIgniter 3.1.13, MySQL o MariaDB, Bootstrap 5 y JavaScript sin
-frameworks. En internet, Docker y Railway.
+## Cómo funciona el pago
+
+```mermaid
+sequenceDiagram
+  actor C as Cliente
+  participant T as Tienda
+  participant B as MySQL
+  participant P as Banco simulado
+  C->>T: Pagar con QR
+  T->>B: Apartar los pares por 5 minutos
+  alt No alcanza el stock
+    T-->>C: Aviso, sin crear el pago
+  else Pares apartados
+    T->>B: Guardar el pago PENDIENTE con el total del pedido
+    T->>P: Crear un QR por ese importe
+    P-->>T: Código e imagen
+    T-->>C: QR, importe y hora de vencimiento
+  end
+```
+
+Un pedido puede tener varios intentos de pago, y cada uno se guarda por
+separado. La tienda habla con el banco por medio de una interfaz común
+(`Pasarela`), para poder conectar una pasarela real sin rehacer la compra.
 
 ## Arquitectura
 
@@ -43,11 +72,43 @@ frameworks. En internet, Docker y Railway.
 flowchart LR
   C[Navegador] -->|HTTPS| T[Tienda: Apache y PHP en Docker]
   T -->|red privada| B[(MySQL)]
+  T --> I{{Interfaz Pasarela}}
+  I --> Q[Banco QR simulado]
   G[GitHub: main] -->|despliegue automático| T
 ```
 
-El mismo código funciona en XAMPP y en Railway. Lo que cambia entre ambos
-llega en variables de entorno.
+| Tecnología | Uso |
+|---|---|
+| PHP 8.2 y CodeIgniter 3.1.13 | Páginas, reglas de la compra y pagos |
+| MySQL o MariaDB | Productos, pedidos, pagos y transacciones |
+| Bootstrap 5 y JavaScript sin frameworks | Interfaz |
+| Docker y Railway | Publicación de la tienda |
+| GitHub Actions | Pruebas en cada pull request |
+
+El mismo código funciona en XAMPP y en Railway. Lo que cambia entre ambos llega
+en variables de entorno.
+
+## Decisiones técnicas
+
+| Problema | Solución |
+|---|---|
+| Dos clientes quieren el último par | Un `UPDATE` condicional dentro de una transacción: MySQL comprueba y aparta a la vez |
+| El cliente cierra la página sin pagar | La reserva vence y se libera sola con la siguiente visita |
+| Un doble clic en Pagar | El pedido se bloquea un instante y la segunda solicitud recibe el mismo pago |
+| Alguien cambia el precio en el navegador | Solo se reciben talla y cantidad; el total sale de la base |
+| Errores de redondeo con decimales | Los importes se calculan en céntimos enteros |
+| Cambiar de pasarela | Todas cumplen la misma interfaz: crear, consultar y anular |
+
+## Seguridad
+
+- Cada pedido se abre con un token secreto, no con su número.
+- Los formularios usan protección CSRF y los textos se escapan al mostrarlos.
+- No se piden ni guardan datos de tarjeta.
+- Un límite de pedidos por conexión evita que un programa llene la base.
+- Las claves van en archivos que Git ignora o en variables de entorno.
+
+La revisión completa y los pasos de respaldo están en
+[docs/seguridad.md](docs/seguridad.md).
 
 ## Instalación con XAMPP
 
@@ -108,46 +169,34 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
 
 ## Pruebas
 
-Con MySQL encendido, desde la carpeta del proyecto:
+Con MySQL encendido, desde la carpeta del proyecto y de una en una:
 
 ```
 C:\xampp\php\php.exe index.php prueba_reserva
+C:\xampp\php\php.exe index.php prueba_pago
 C:\xampp\php\php.exe index.php prueba_qr
 ```
 
-La primera revisa los totales y la reserva de stock, con seis clientes que
-intentan llevarse el último par a la vez. GitHub Actions ejecuta ambas en cada
-pull request.
+| Prueba | Qué revisa |
+|---|---|
+| `prueba_reserva` | Totales, vencimiento y seis clientes a la vez por el último par |
+| `prueba_pago` | Importe, falta de stock, fallo del banco y seis clics a la vez |
+| `prueba_qr` | El banco simulado |
 
-## Decisiones principales
+Usan un producto oculto y borran sus datos al terminar. GitHub Actions las
+ejecuta en cada pull request, con la misma imagen de Docker que se publica.
 
-- **El servidor decide el precio y el total.** El navegador solo envía la talla y
-  la cantidad.
-- **El carro va en una cookie** con la talla y la cantidad. Nombres, precios y
-  stock siempre se leen de la base.
-- **Los importes se calculan en céntimos enteros**, para evitar errores con
-  decimales. Los precios incluyen IGV de 18 %.
-- **Los pares se apartan con un `UPDATE` condicional** dentro de una transacción:
-  MySQL comprueba y aparta a la vez, así el stock nunca queda negativo.
-- **Cada pedido se abre con un token secreto**, no con su número.
-- **Los formularios usan protección CSRF** y los textos se escapan al mostrarlos.
-- **No se piden ni guardan datos de tarjeta.**
-- **Un límite de pedidos por conexión** evita que un programa llene la base.
-
-La revisión completa y los pasos de respaldo están en
-[docs/seguridad.md](docs/seguridad.md).
-
-## Dónde está cada cosa
+## Estructura
 
 | Carpeta | Contenido |
 |---|---|
-| `application/controllers` | Tienda, carro y pedido |
-| `application/models` | Consultas de productos y pedidos |
-| `application/libraries/Carro_compra.php` | Carro guardado en la cookie |
+| `application/controllers` | Tienda, carro, pedido y pruebas de consola |
+| `application/models` | Productos, pedidos, reservas y pagos |
+| `application/libraries` | Carro, interfaz `Pasarela` y banco simulado |
 | `application/views` | Páginas |
 | `assets` | Estilos, JavaScript y fotos |
 | `database` | Tablas y datos iniciales |
-| `docs/capturas` | Imágenes de este README |
+| `docs` | Seguridad y capturas |
 
 ## Licencia
 
