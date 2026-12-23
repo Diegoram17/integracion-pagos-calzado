@@ -1,0 +1,43 @@
+# Pruebas automáticas: usan la misma imagen que se publica y una base temporal
+name: Pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes" # base vacía que se borra al terminar
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Importar la base
+        run: mysql -h 127.0.0.1 -u root < database/impulso90.sql
+
+      - name: Construir la tienda
+        run: docker build -t tienda .
+
+      - name: Totales y reserva de stock
+        run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_reserva
+
+      - name: Simulador del QR
+        if: always()
+        run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_qr

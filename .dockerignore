@@ -2,6 +2,7 @@
 
 # Historial y notas del proyecto
 .git
+.github
 .gitignore
 .dockerignore
 .editorconfig

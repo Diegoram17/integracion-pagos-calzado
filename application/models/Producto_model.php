@@ -7,6 +7,10 @@ class Producto_model extends CI_Model {
 	// Devuelve id de producto => producto, con ->tallas (id de talla => talla)
 	public function obtener_activos()
 	{
+		// Una reserva vencida no debe ocultar pares disponibles
+		$this->load->model('Reserva_model');
+		$this->Reserva_model->liberar_vencidas();
+
 		$filas = $this->db
 			->select('p.id, p.nombre, p.descripcion, p.detalle, p.superficie, p.amortiguacion, p.categoria, p.precio, p.imagen, m.nombre AS marca')
 			->from('productos p')

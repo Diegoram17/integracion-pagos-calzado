@@ -21,6 +21,9 @@ class Pedido_model extends CI_Model {
 			$detalle[] = $item;
 		}
 
+		// Mismo orden que al reservar: evita bloqueos entre dos compras a la vez
+		usort($detalle, function ($a, $b) { return $a['producto_talla_id'] <=> $b['producto_talla_id']; });
+
 		$igv = igv_incluido($total);
 
 		// Transacción: se guarda todo o no se guarda nada
