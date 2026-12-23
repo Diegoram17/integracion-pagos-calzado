@@ -55,6 +55,7 @@ $con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 						data-cuotas="<?= Pago_model::CUOTAS_MAXIMAS ?>" data-texto="Pagar <?= soles($pedido->total) ?>" data-correo="<?= html_escape($pedido->correo) ?>" hidden>
 						<p class="mb-0" id="aviso-tarjeta" role="status">Cargando el formulario de Mercado Pago.</p>
 						<div id="formulario-tarjeta"></div>
+						<p class="text-secondary small mb-0">Con tarjeta de crédito, las cuotas aparecen al escribir el número.</p>
 					</div>
 					<noscript><p class="text-secondary">Para pagar con tarjeta, activa JavaScript en tu navegador.</p></noscript>
 				<?php endif; ?>
