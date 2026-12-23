@@ -6,6 +6,7 @@ class Pago_model extends CI_Model {
 
 	// Segundos antes de creer que una orden no existe: tarda un poco en aparecer al buscarla
 	const ESPERA_ORDEN = 120;
+	const CUOTAS_MAXIMAS = 12;
 
 	public function __construct()
 	{
@@ -56,7 +57,7 @@ class Pago_model extends CI_Model {
 	}
 
 	// Aparta los pares y cobra con Mercado Pago. Devuelve array('exito', 'mensaje').
-	// $medio llega del navegador: token, marca y tipo. El importe sale del pedido
+	// $medio llega del navegador: token, marca, tipo y cuotas. El importe sale del pedido
 	public function iniciar_tarjeta($pedido_id, $medio)
 	{
 		if ( ! $this->_medio_valido($medio))
@@ -65,7 +66,7 @@ class Pago_model extends CI_Model {
 		}
 
 		$pedido = $this->db->select('correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
-		$pago = $pedido ? $this->_preparar($pedido_id, 'TARJETA', 'MERCADO_PAGO') : $this->_respuesta(FALSE, 'El pedido no existe.');
+		$pago = $pedido ? $this->_preparar($pedido_id, 'TARJETA', 'MERCADO_PAGO', (int) $medio['cuotas']) : $this->_respuesta(FALSE, 'El pedido no existe.');
 
 		if (is_array($pago))
 		{
@@ -74,7 +75,8 @@ class Pago_model extends CI_Model {
 
 		// Fuera de la transacción: si Mercado Pago demora, no bloquea la base
 		$cobro = $this->mercado_pago->crear($pago->referencia, $pago->monto, $pago->moneda, $pago->vence_en,
-			array('token' => $medio['token'], 'marca' => $medio['marca'], 'tipo' => $medio['tipo'], 'correo' => $pedido->correo));
+			array('token' => $medio['token'], 'marca' => $medio['marca'], 'tipo' => $medio['tipo'],
+				'cuotas' => (int) $medio['cuotas'], 'correo' => $pedido->correo));
 
 		if ($cobro['exito'])
 		{
@@ -259,7 +261,7 @@ class Pago_model extends CI_Model {
 
 	// Aparta los pares y guarda el intento. Devuelve la fila, o una respuesta si no
 	// corresponde: por ejemplo, si ya hay un pago abierto
-	private function _preparar($pedido_id, $metodo, $pasarela)
+	private function _preparar($pedido_id, $metodo, $pasarela, $cuotas = 1)
 	{
 		$abierto = $this->_abierto($pedido_id);
 
@@ -271,12 +273,12 @@ class Pago_model extends CI_Model {
 		$reserva = $this->Reserva_model->reservar($pedido_id);
 
 		return $reserva['exito']
-			? $this->_crear($pedido_id, $metodo, $pasarela)
+			? $this->_crear($pedido_id, $metodo, $pasarela, $cuotas)
 			: $this->_respuesta(FALSE, $reserva['mensaje']);
 	}
 
 	// Guarda el intento. Devuelve la fila, o una respuesta si no corresponde crearlo
-	private function _crear($pedido_id, $metodo, $pasarela)
+	private function _crear($pedido_id, $metodo, $pasarela, $cuotas)
 	{
 		$this->db->trans_begin();
 
@@ -299,6 +301,7 @@ class Pago_model extends CI_Model {
 			'pedido_id'  => $pedido->id,
 			'metodo'     => $metodo,
 			'pasarela'   => $pasarela,
+			'cuotas'     => $cuotas,
 			'referencia' => 'PAG-'.strtoupper(bin2hex(random_bytes(12))),
 			'monto'      => $pedido->total,
 			'moneda'     => $pedido->moneda,
@@ -354,7 +357,8 @@ class Pago_model extends CI_Model {
 	// Solo revisa la forma. Si el token es falso, Mercado Pago rechaza el cobro
 	private function _medio_valido($medio)
 	{
-		foreach (array('token' => '/\A[A-Za-z0-9]{32,33}\z/', 'marca' => '/\A[a-z_]{2,20}\z/', 'tipo' => '/\A(credit|debit)_card\z/')
+		foreach (array('token' => '/\A[A-Za-z0-9]{32,33}\z/', 'marca' => '/\A[a-z_]{2,20}\z/', 'tipo' => '/\A(credit|debit)_card\z/',
+			'cuotas' => '/\A[0-9]{1,2}\z/')
 			as $campo => $forma)
 		{
 			if ( ! isset($medio[$campo]) OR ! is_string($medio[$campo]) OR ! preg_match($forma, $medio[$campo]))
@@ -363,7 +367,10 @@ class Pago_model extends CI_Model {
 			}
 		}
 
-		return TRUE;
+		// El débito se paga siempre en una sola parte
+		$maximo = $medio['tipo'] === 'credit_card' ? self::CUOTAS_MAXIMAS : 1;
+
+		return $medio['cuotas'] >= 1 && $medio['cuotas'] <= $maximo;
 	}
 
 	// Intento que impide crear otro: en curso, pagado o por revisar

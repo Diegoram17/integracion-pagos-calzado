@@ -111,9 +111,10 @@ class Pedido extends MY_Controller {
 			// Mercado Pago cambió la tarjeta por un token: es lo único que llega aquí.
 			// Si el navegador enviara un importe, se ignora
 			$resultado = $this->Pago_model->iniciar_tarjeta($pedido->id, array(
-				'token' => $this->input->post('token_tarjeta'),
-				'marca' => $this->input->post('marca'),
-				'tipo'  => $this->input->post('tipo')
+				'token'  => $this->input->post('token_tarjeta'),
+				'marca'  => $this->input->post('marca'),
+				'tipo'   => $this->input->post('tipo'),
+				'cuotas' => $this->input->post('cuotas')
 			));
 		}
 		else

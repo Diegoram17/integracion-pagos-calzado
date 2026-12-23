@@ -116,6 +116,7 @@ CREATE TABLE pagos (
   pedido_id INT UNSIGNED NOT NULL,
   metodo ENUM('QR','TARJETA','YAPE') NOT NULL,
   pasarela ENUM('SIMULADOR','MERCADO_PAGO') NOT NULL DEFAULT 'SIMULADOR', -- quién cobró
+  cuotas TINYINT UNSIGNED NOT NULL DEFAULT 1,
   referencia VARCHAR(64) NOT NULL, -- código que crea la tienda
   codigo_externo VARCHAR(100) NULL, -- código que da la pasarela
   transaccion VARCHAR(100) NULL,

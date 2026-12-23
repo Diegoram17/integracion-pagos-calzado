@@ -88,6 +88,7 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_consulta();
 		$this->_probar_confirmar_a_la_vez();
 		$this->_probar_tarjeta();
+		$this->_probar_cuotas();
 		$this->_probar_tarjeta_sin_respuesta();
 		$this->_probar_tarjeta_doble_clic();
 	}
@@ -361,6 +362,29 @@ class Prueba_pago extends Prueba_Controller {
 			! $resultado['exito'] && $this->_cantidad($id) === 0 && $banco->cobros() === 0 && strpos($resultado['mensaje'], 'tarjeta') !== FALSE);
 	}
 
+	private function _probar_cuotas()
+	{
+		$this->_stock(9, 0);
+		$banco = $this->_usar_falso('aprobado');
+		$id = $this->_pedido(array(0 => 1));
+		$this->Pago_model->iniciar_tarjeta($id, array('cuotas' => '3') + $this->_medio());
+		$pago = $this->Pago_model->ultimo($id);
+		$envio = $banco->llamadas ? $banco->llamadas[0]['cuerpo']['transactions']['payments'][0]['payment_method']['installments'] : NULL;
+		$this->_ver('Con 3 cuotas: las envía, las guarda y queda PAGADO',
+			$envio === 3 && isset($pago->cuotas) && $pago->cuotas === '3' && $pago->estado === 'PAGADO');
+
+		foreach (array('0', '13', '-3', '3.5', 'tres', NULL) as $cuotas)
+		{
+			$id = $this->_pedido(array(0 => 1));
+			$resultado = $this->Pago_model->iniciar_tarjeta($id, array('cuotas' => $cuotas) + $this->_medio());
+			$this->_ver('Rechaza '.var_export($cuotas, TRUE).' cuotas sin cobrar', ! $resultado['exito'] && $this->_cantidad($id) === 0);
+		}
+
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_tarjeta($id, array('cuotas' => '3', 'tipo' => 'debit_card') + $this->_medio());
+		$this->_ver('Con débito no acepta cuotas', ! $resultado['exito'] && $this->_cantidad($id) === 0);
+	}
+
 	private function _probar_tarjeta_sin_respuesta()
 	{
 		$this->_stock(5, 0);
@@ -423,7 +447,7 @@ class Prueba_pago extends Prueba_Controller {
 	// Lo que envía el navegador al pagar con tarjeta
 	private function _medio()
 	{
-		return array('token' => str_repeat('ab12', 8), 'marca' => 'master', 'tipo' => 'credit_card');
+		return array('token' => str_repeat('ab12', 8), 'marca' => 'master', 'tipo' => 'credit_card', 'cuotas' => '1');
 	}
 
 	// Paga un pedido nuevo de un par. Devuelve la respuesta y el pago guardado

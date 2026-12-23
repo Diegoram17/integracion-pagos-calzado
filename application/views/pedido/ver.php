@@ -37,17 +37,18 @@ $con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 						<label class="caja medio <?= $llave === '' ? 'medio-inactivo' : '' ?>">
 							<input class="form-check-input" type="radio" name="medio" value="TARJETA" <?= $llave === '' ? 'disabled' : '' ?> <?= $con_tarjeta ? 'checked' : '' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
-							<span><strong>Tarjeta de crédito o débito</strong><small><?= $llave === '' ? 'Disponible pronto' : 'En una sola cuota, con Mercado Pago' ?></small></span>
+							<span><strong>Tarjeta de crédito o débito</strong><small><?= $llave === '' ? 'Disponible pronto' : 'Crédito hasta en '.Pago_model::CUOTAS_MAXIMAS.' cuotas, o débito' ?></small></span>
 						</label>
 					</fieldset>
 					<?php // Los llena tienda.js con lo que devuelve Mercado Pago ?>
 					<input type="hidden" name="token_tarjeta">
 					<input type="hidden" name="marca">
 					<input type="hidden" name="tipo">
+					<input type="hidden" name="cuotas">
 				<?= form_close() ?>
 				<?php if ($llave !== ''): ?>
 					<div class="caja" id="tarjeta" data-llave="<?= html_escape($llave) ?>" data-importe="<?= html_escape($pedido->total) ?>"
-						data-texto="Pagar <?= soles($pedido->total) ?>" data-correo="<?= html_escape($pedido->correo) ?>" hidden>
+						data-cuotas="<?= Pago_model::CUOTAS_MAXIMAS ?>" data-texto="Pagar <?= soles($pedido->total) ?>" data-correo="<?= html_escape($pedido->correo) ?>" hidden>
 						<p class="mb-0" id="aviso-tarjeta" role="status">Cargando el formulario de Mercado Pago.</p>
 						<div id="formulario-tarjeta"></div>
 					</div>

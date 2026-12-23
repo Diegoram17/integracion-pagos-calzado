@@ -251,7 +251,7 @@
 			// El importe es solo para mostrar: el servidor cobra el del pedido
 			initialization: { amount: Number(caja.dataset.importe), payer: { email: caja.dataset.correo } },
 			customization: {
-				paymentMethods: { maxInstallments: 1, types: { included: ['credit_card', 'debit_card'] } },
+				paymentMethods: { maxInstallments: Number(caja.dataset.cuotas), types: { included: ['credit_card', 'debit_card'] } },
 				visual: {
 					texts: { formTitle: 'Datos de la tarjeta', formSubmit: caja.dataset.texto },
 					style: { customVariables: { baseColor: '#1d4ed8' } }
@@ -264,6 +264,7 @@
 					formulario.elements.token_tarjeta.value = datos.token;
 					formulario.elements.marca.value = datos.payment_method_id;
 					formulario.elements.tipo.value = extra.paymentTypeId;
+					formulario.elements.cuotas.value = datos.installments;
 					formulario.submit();
 
 					// No termina: el botón sigue ocupado hasta que cambie la página

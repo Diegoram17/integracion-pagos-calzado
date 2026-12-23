@@ -18,7 +18,7 @@ class Mercado_pago implements Pasarela {
 	}
 
 	// Cobra con el token que creó el navegador; aquí nunca llega el número de tarjeta.
-	// $medio: token, marca, tipo y correo. El vencimiento lo controla la tienda.
+	// $medio: token, marca, tipo, cuotas y correo. El vencimiento lo controla la tienda.
 	// Si falla, 'incierto' TRUE significa que el cobro pudo haberse hecho
 	public function crear($referencia, $monto, $moneda, $vence_en, $medio = array())
 	{
@@ -40,7 +40,7 @@ class Mercado_pago implements Pasarela {
 					'id'           => $medio['marca'],
 					'type'         => $medio['tipo'],
 					'token'        => $medio['token'],
-					'installments' => 1
+					'installments' => $medio['cuotas']
 				)
 			)))
 		), $referencia);

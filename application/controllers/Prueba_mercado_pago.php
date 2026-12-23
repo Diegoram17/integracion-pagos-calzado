@@ -96,7 +96,7 @@ class Prueba_mercado_pago extends CI_Controller {
 		}
 
 		return $this->mercado_pago->crear($referencia, '10.00', 'PEN', NULL,
-			array('token' => $tarjeta['id'], 'marca' => 'master', 'tipo' => 'credit_card', 'correo' => 'prueba@example.com'));
+			array('token' => $tarjeta['id'], 'marca' => 'master', 'tipo' => 'credit_card', 'cuotas' => 1, 'correo' => 'prueba@example.com'));
 	}
 
 	// Si falla, muestra la respuesta, que no contiene claves ni tokens
