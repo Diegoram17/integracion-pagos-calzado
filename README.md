@@ -7,13 +7,14 @@
 ![Docker](https://img.shields.io/badge/Docker-Railway-2496ed?logo=docker&logoColor=white)
 
 Tienda web de zapatillas de running. El objetivo es aprender a integrar pagos
-con QR y tarjeta cuidando tres cosas: que el stock nunca se venda dos veces, que
+con tarjeta, Yape y Mercado Pago cuidando tres cosas: que el stock nunca se venda dos veces, que
 el precio lo decida el servidor y que ningún pago se confirme sin validarlo.
 
 **[Ver la tienda en línea](https://integracion-pagos-calzado-production.up.railway.app)** · **[Ver el plan de trabajo](https://github.com/users/Diegoram17/projects/5)**
 
 La primera visita puede demorar unos segundos, porque el servidor se duerme
-cuando nadie lo usa. Usa datos inventados para probar la compra.
+cuando nadie lo usa. Los pagos están en modo de prueba: usa datos inventados y los
+[datos de prueba](#probar-un-pago), nunca una tarjeta real.
 
 ![Portada con el catálogo y sus filtros](docs/capturas/portada.png)
 
@@ -26,6 +27,7 @@ cuando nadie lo usa. Usa datos inventados para probar la compra.
 - [Seguridad](#seguridad)
 - [Instalación con XAMPP](#instalación-con-xampp)
 - [Despliegue en Railway](#despliegue-en-railway)
+- [Probar un pago](#probar-un-pago)
 - [Pruebas](#pruebas)
 - [Estructura](#estructura)
 
@@ -35,12 +37,14 @@ cuando nadie lo usa. Usa datos inventados para probar la compra.
 - **Producto** con varias vistas, foto ampliada y stock por talla.
 - **Carro** con panel lateral. También funciona sin JavaScript.
 - **Compra en tres pasos:** carro, datos y pago, con el IGV desglosado.
-- **Pago con QR** en un banco simulado, sin mover dinero.
+- **Tarjeta** de crédito o débito dentro de la tienda, hasta en 12 cuotas.
+- **Yape** con el celular y el código de aprobación, hasta S/ 2000.
+- **Mercado Pago** en su propia página, con regreso a la tienda.
 - **Reserva de stock** por 5 minutos al iniciar el pago.
 
-| Producto | Pago con QR |
+| Producto | Pago |
 |---|---|
-| ![Página de un producto](docs/capturas/producto.png) | ![Pago con QR, con su importe y el tiempo restante](docs/capturas/pago-qr.png) |
+| ![Página de un producto](docs/capturas/producto.png) | ![Paso Pago con sus tres formas de pago y Yape desplegado](docs/capturas/pago.png) |
 
 ## Cómo funciona el pago
 
@@ -49,22 +53,33 @@ sequenceDiagram
   actor C as Cliente
   participant T as Tienda
   participant B as MySQL
-  participant P as Banco simulado
-  C->>T: Pagar con QR
+  participant P as Mercado Pago
+  C->>P: Datos de la tarjeta o de Yape
+  P-->>C: Token de un solo uso
+  C->>T: Pagar, solo con el token
   T->>B: Apartar los pares por 5 minutos
   alt No alcanza el stock
     T-->>C: Aviso, sin crear el pago
   else Pares apartados
     T->>B: Guardar el pago PENDIENTE con el total del pedido
-    T->>P: Crear un QR por ese importe
-    P-->>T: Código e imagen
-    T-->>C: QR, importe y hora de vencimiento
+    T->>P: Cobrar ese importe
+    P-->>T: Resultado
+    alt Aprobado, con el mismo importe y moneda
+      T->>B: Pago y pedido PAGADO, y descontar el stock
+      T-->>C: Pago confirmado
+    else Rechazado
+      T->>B: Pago RECHAZADO y liberar los pares
+      T-->>C: Motivo, y puede intentar de nuevo
+    end
   end
 ```
 
+Con la opción **Mercado Pago**, el cliente paga en la página de la pasarela y
+luego vuelve. La tienda no confía en la dirección de regreso: le pregunta a
+Mercado Pago si el pago se hizo.
+
 Un pedido puede tener varios intentos de pago, y cada uno se guarda por
-separado. La tienda habla con el banco por medio de una interfaz común
-(`Pasarela`), para poder conectar una pasarela real sin rehacer la compra.
+separado. Una sola función, `confirmar()`, puede marcar un pago como `PAGADO`.
 
 ## Arquitectura
 
@@ -73,7 +88,8 @@ flowchart LR
   C[Navegador] -->|HTTPS| T[Tienda: Apache y PHP en Docker]
   T -->|red privada| B[(MySQL)]
   T --> I{{Interfaz Pasarela}}
-  I --> Q[Banco QR simulado]
+  I --> P[Mercado Pago, API de Orders]
+  C -->|datos de tarjeta y Yape| P
   G[GitHub: main] -->|despliegue automático| T
 ```
 
@@ -96,6 +112,9 @@ en variables de entorno.
 | El cliente cierra la página sin pagar | La reserva vence y se libera sola con la siguiente visita |
 | Un doble clic en Pagar | El pedido se bloquea un instante y la segunda solicitud recibe el mismo pago |
 | Alguien cambia el precio en el navegador | Solo se reciben talla y cantidad; el total sale de la base |
+| Se corta la conexión después de cobrar | El pago queda PENDIENTE y se busca en Mercado Pago por su referencia; no se cobra otra vez |
+| Llega un pago cuando la reserva ya venció | Vuelve a tomar los pares si hay stock; si no, queda en revisión |
+| Usan la tienda para probar tarjetas robadas | Cada pedido admite cinco rechazos |
 | Errores de redondeo con decimales | Los importes se calculan en céntimos enteros |
 | Cambiar de pasarela | Todas cumplen la misma interfaz: crear, consultar y anular |
 
@@ -103,7 +122,9 @@ en variables de entorno.
 
 - Cada pedido se abre con un token secreto, no con su número.
 - Los formularios usan protección CSRF y los textos se escapan al mostrarlos.
-- No se piden ni guardan datos de tarjeta.
+- Los datos de la tarjeta se escriben en campos de Mercado Pago y no pasan por el
+  servidor de la tienda. El celular y el código de Yape tampoco.
+- Un pago se confirma solo si coinciden la orden, el importe y la moneda.
 - Un límite de pedidos por conexión evita que un programa llene la base.
 - Las claves van en archivos que Git ignora o en variables de entorno.
 
@@ -132,7 +153,19 @@ La revisión completa y los pasos de respaldo están en
    Si tu MySQL tiene contraseña, escríbela en `database.php`. Git ignora las dos
    copias, así que tus claves no se suben.
 
-4. Abre http://localhost/integracion-pagos-calzado/index.php
+4. En [Mercado Pago Developers](https://www.mercadopago.com.pe/developers), crea
+   una aplicación que use la API de Orders y copia sus credenciales **de prueba**
+   en `pagos.php`:
+
+   | Opción | Valor |
+   |---|---|
+   | `modo_tarjeta` | `PRUEBAS` |
+   | `mp_public_key` | Public Key de prueba |
+   | `mp_access_token` | Access Token de prueba |
+
+   Sin ellas la tienda funciona, pero avisa que los pagos no están disponibles.
+
+5. Abre http://localhost/integracion-pagos-calzado/index.php
 
 Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
 
@@ -164,8 +197,32 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
    | `DB_USUARIO` | `tienda` |
    | `DB_CONTRASENA` | La contraseña del paso 2 |
    | `CLAVE_SITIO` | Un texto secreto, largo y al azar |
+   | `MODO_TARJETA` | `PRUEBAS` |
+   | `MP_PUBLIC_KEY` | Public Key de prueba |
+   | `MP_ACCESS_TOKEN` | Access Token de prueba |
 
 4. Despliega. Después, cada cambio en `main` actualiza la tienda.
+
+Una base creada antes de estos cambios necesita los archivos de
+`database/cambios`, en este orden y con el usuario `root`:
+
+| Archivo | Cuándo |
+|---|---|
+| `hu-03-intentos-pedido.sql` | Antes de publicar |
+| `hu-07-pasarela.sql` | Antes de publicar |
+| `hu-07-quitar-qr.sql` | Después de publicar |
+
+## Probar un pago
+
+| Forma de pago | Datos | Resultado |
+|---|---|---|
+| Tarjeta | `5031 7557 3453 0604`, 11/30, código 123, DNI 12345678, titular `APRO` | Aprobado |
+| Tarjeta | La misma, con titular `FUND` | Rechazado por saldo |
+| Yape | Celular `111111111`, código `123456` | Aprobado |
+| Yape | Celular `111111113`, código `123456` | Rechazado por saldo |
+
+Para la opción Mercado Pago, usa una ventana privada: su página no acepta que una
+cuenta real pague una orden de prueba.
 
 ## Pruebas
 
@@ -174,17 +231,18 @@ Con MySQL encendido, desde la carpeta del proyecto y de una en una:
 ```
 C:\xampp\php\php.exe index.php prueba_reserva
 C:\xampp\php\php.exe index.php prueba_pago
-C:\xampp\php\php.exe index.php prueba_qr
+C:\xampp\php\php.exe index.php prueba_mercado_pago
 ```
 
 | Prueba | Qué revisa |
 |---|---|
 | `prueba_reserva` | Totales, vencimiento y seis clientes a la vez por el último par |
-| `prueba_pago` | Importe, falta de stock, fallo del banco y seis clics a la vez |
-| `prueba_qr` | El banco simulado |
+| `prueba_pago` | Cobros, rechazos, importes distintos, avisos repetidos y seis clics a la vez, sin internet |
+| `prueba_mercado_pago` | Cobros reales en el modo de prueba; necesita internet y las claves |
 
-Usan un producto oculto y borran sus datos al terminar. GitHub Actions las
-ejecuta en cada pull request, con la misma imagen de Docker que se publica.
+Usan un producto oculto y borran sus datos al terminar. GitHub Actions
+ejecuta las dos primeras en cada pull request, con la misma imagen de Docker que se
+publica.
 
 ## Estructura
 
@@ -192,7 +250,7 @@ ejecuta en cada pull request, con la misma imagen de Docker que se publica.
 |---|---|
 | `application/controllers` | Tienda, carro, pedido y pruebas de consola |
 | `application/models` | Productos, pedidos, reservas y pagos |
-| `application/libraries` | Carro, interfaz `Pasarela` y banco simulado |
+| `application/libraries` | Carro, interfaz `Pasarela` y Mercado Pago |
 | `application/views` | Páginas |
 | `assets` | Estilos, JavaScript y fotos |
 | `database` | Tablas y datos iniciales |
