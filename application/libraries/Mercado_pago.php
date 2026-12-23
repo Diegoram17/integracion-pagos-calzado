@@ -109,7 +109,7 @@ class Mercado_pago implements Pasarela {
 
 		return $respuesta['http'] === 200 && isset($respuesta['datos']['id'])
 			? $this->_respuesta(TRUE, 'Consulta correcta.', $this->_traducir($respuesta['datos']))
-			: $this->_respuesta(FALSE, 'Mercado Pago no respondió la consulta.');
+			: $this->_respuesta(FALSE, 'Mercado Pago no respondió la consulta.', array('no_existe' => $respuesta['http'] === 404));
 	}
 
 	// Busca una orden por la referencia de la tienda, cuando se cortó la conexión y no

@@ -63,6 +63,11 @@ class Mercado_pago_falso extends Mercado_pago {
 			return $this->_http(500, NULL);
 		}
 
+		if ($this->caso === 'no existe')
+		{
+			return $this->_http(404, array('errors' => array(array('code' => 'order_not_found'))));
+		}
+
 		return strpos($ruta, 'orders?') === 0
 			? $this->_http(200, array('data' => $this->orden ? array($this->orden) : array()))
 			: $this->_http(200, $this->orden);
@@ -74,6 +79,14 @@ class Mercado_pago_falso extends Mercado_pago {
 		$this->orden['status'] = $this->orden['transactions']['payments'][0]['status'] = $estado;
 		$this->orden['status_detail'] = $this->orden['transactions']['payments'][0]['status_detail'] = $detalle;
 		$this->orden['total_paid_amount'] = $estado === 'processed' ? ($pagado ?: $this->orden['total_amount']) : '0.00';
+	}
+
+	// Una orden ya pagada, para los procesos de la prueba simultánea
+	public function poner_orden($pago)
+	{
+		$this->orden = array('id' => $pago->codigo_externo, 'external_reference' => $pago->referencia, 'status' => 'processed',
+			'status_detail' => 'accredited', 'total_paid_amount' => $pago->monto, 'currency' => 'PEN',
+			'transactions' => array('payments' => array(array('id' => 'PAYPRUEBA', 'status' => 'processed'))));
 	}
 
 	public function cobros()
@@ -108,6 +121,9 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_yape();
 		$this->_probar_tarjeta_sin_respuesta();
 		$this->_probar_tarjeta_doble_clic();
+		$this->_probar_firma();
+		$this->_probar_avisos();
+		$this->_probar_avisos_a_la_vez();
 	}
 
 	// Un clic, o un aviso de la pasarela, de la prueba simultánea
@@ -121,6 +137,7 @@ class Prueba_pago extends Prueba_Controller {
 		switch ($accion)
 		{
 			case 'confirmar': $resultado = $this->Pago_model->confirmar($pago->id, $this->_aviso($pago)); break;
+			case 'aviso': $resultado = array('exito' => $this->_avisar($pago)); break;
 			case 'rechazo':
 			case 'tarjeta': $resultado = $this->Pago_model->iniciar_tarjeta($pedido_id, $this->_medio()); break;
 			default: $resultado = $this->_ir_a_pagar($pedido_id);
@@ -602,6 +619,122 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_lanzar('tarjeta', array_fill(0, self::CLIENTES, $id));
 		$this->_ver('Seis clics a la vez con tarjeta hacen un solo cobro',
 			$this->_cantidad($id) === 1 && $this->_leer($id)->estado === 'PAGADO' && $this->_talla(0)->stock === '4');
+	}
+
+	// La firma demuestra que el aviso lo envió Mercado Pago
+	private function _probar_firma()
+	{
+		$this->load->library('firma_aviso');
+		$this->config->set_item('mp_firma_secreta', 'SECRETO-FALSO');
+		$orden = 'ORDTST01ABC';
+		$buena = $this->_firmar('id:'.$orden.';request-id:sol-1;ts:1742505638683;');
+
+		$this->_ver('Aviso con firma correcta: se acepta', $this->firma_aviso->es_valida($buena, 'sol-1', $orden));
+		$this->_ver('También si firmaron el número en minúsculas', $this->firma_aviso->es_valida(
+			$this->_firmar('id:'.strtolower($orden).';request-id:sol-1;ts:1742505638683;'), 'sol-1', $orden));
+
+		foreach (array(
+			'Con otra orden'          => array($buena, 'sol-1', 'ORDTST01ABD'),
+			'Con otra solicitud'      => array($buena, 'sol-2', $orden),
+			'Con otra hora'           => array(str_replace('ts=1742505638683', 'ts=1742505638684', $buena), 'sol-1', $orden),
+			'Con otra clave'          => array($this->_firmar('id:'.$orden.';request-id:sol-1;ts:1742505638683;', 'OTRA'), 'sol-1', $orden),
+			'Sin firma'               => array(NULL, 'sol-1', $orden),
+			'Con la firma incompleta' => array('ts=1742505638683', 'sol-1', $orden),
+			'Sin número de orden'     => array($this->_firmar('request-id:sol-1;ts:1742505638683;'), 'sol-1', NULL)
+		) as $caso => $datos)
+		{
+			$this->_ver($caso.': se rechaza', ! $this->firma_aviso->es_valida($datos[0], $datos[1], $datos[2]));
+		}
+
+		$vacia = $this->_firmar('id:'.$orden.';request-id:sol-1;ts:1742505638683;', '');
+		$this->config->set_item('mp_firma_secreta', '');
+		$this->_ver('Sin clave configurada no se acepta ningún aviso', ! $this->firma_aviso->es_valida($vacia, 'sol-1', $orden));
+	}
+
+	private function _firmar($texto, $clave = 'SECRETO-FALSO')
+	{
+		return 'ts=1742505638683,v1='.hash_hmac('sha256', $texto, $clave);
+	}
+
+	private function _probar_avisos()
+	{
+		$this->_stock(9, 0);
+		$pago = $this->_iniciado(array(0 => 1));
+		$banco = $this->mercado_pago;
+		$banco->terminar('processed', 'accredited');
+		$listo = $this->_avisar($pago, 'PRUEBA-1');
+		$this->_ver('Aviso de un pago hecho: lo confirma sin abrir la página',
+			$listo && $this->_estados($pago) === 'PAGADO PAGADO' && $this->_talla(0)->stock === '8');
+		$evento = $this->db->where('evento_id', 'PRUEBA-1')->get('eventos_pago')->row();
+		$this->_ver('El aviso queda registrado con su pago', $evento && $evento->pago_id === $pago->id && $evento->procesado_en);
+
+		$consultas = count($banco->llamadas);
+		$this->_ver('El mismo aviso repetido no consulta ni descuenta otra vez', $this->_avisar($pago, 'PRUEBA-1')
+			&& count($banco->llamadas) === $consultas && $this->_talla(0)->stock === '8');
+		$this->_ver('Otro aviso del mismo pago tampoco descuenta', $this->_avisar($pago, 'PRUEBA-2') && $this->_talla(0)->stock === '8');
+
+		$pago = $this->_iniciado(array(0 => 1));
+		$this->_ver('Un aviso no basta: si la orden no está pagada, sigue PENDIENTE',
+			$this->_avisar($pago, 'PRUEBA-3') && $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+
+		$this->mercado_pago->terminar('processed', 'accredited');
+		$this->mercado_pago->caso = 'sin respuesta';
+		$fallo = $this->_avisar($pago, 'PRUEBA-4');
+		$this->mercado_pago->caso = 'enlace';
+		$this->_ver('Si no se puede consultar, pide que lo envíen de nuevo', ! $fallo && $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$this->_ver('Y al recibirlo de nuevo, lo confirma', $this->_avisar($pago, 'PRUEBA-4') && $this->_estados($pago) === 'PAGADO PAGADO');
+
+		$pago = $this->_iniciado(array(0 => 1));
+		$this->mercado_pago->terminar('processed', 'accredited', '1.00');
+		$this->_avisar($pago, 'PRUEBA-5');
+		$this->_ver('Aviso de un pago de S/ 1.00: queda en ERROR', $this->_estados($pago) === 'ERROR PENDIENTE');
+
+		// Pagó en Mercado Pago cuando la tienda ya había dado el intento por perdido
+		$this->_stock(9, 0);
+		$pago = $this->_iniciado(array(0 => 1));
+		$this->db->where('id', $pago->id)->update('pagos', array('estado' => 'ANULADO'));
+		$this->Reserva_model->liberar($pago->pedido_id);
+		$this->mercado_pago->terminar('processed', 'accredited');
+		$this->_avisar($pago, 'PRUEBA-6');
+		$this->_ver('Aviso de un pago que se creía anulado: lo recupera',
+			$this->_estados($pago) === 'PAGADO PAGADO' && $this->_talla(0)->stock === '8' && $this->_reservado(0) === 0);
+
+		// El aviso llega antes de que la tienda guarde el número de la orden
+		$this->_usar_falso('cortado');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$orden = $this->mercado_pago->consultar('X')['datos']['codigo'];
+		$this->Pago_model->recibir_aviso('PRUEBA-7', $orden, 'order.processed');
+		$this->_ver('Aviso sin el número guardado: encuentra el pago por su referencia',
+			$pago->codigo_externo === NULL && $this->_estados($pago) === 'PAGADO PAGADO');
+
+		$this->mercado_pago->caso = 'no existe';
+		$this->_ver('Un aviso de una orden que no existe se da por recibido',
+			$this->Pago_model->recibir_aviso('PRUEBA-8', '123456', 'order.processed'));
+		$this->_usar_falso('aprobado', array('external_reference' => 'PAG-DE-OTRA-TIENDA'));
+		$this->_con_tarjeta();
+		$this->_ver('Y el de una orden que no es de la tienda, también',
+			$this->Pago_model->recibir_aviso('PRUEBA-9', 'ORDTSTOTRA', 'order.processed'));
+	}
+
+	private function _probar_avisos_a_la_vez()
+	{
+		$this->_stock(5, 0);
+		$pago = $this->_iniciado(array(0 => 1));
+		$exitos = $this->_lanzar('aviso', array_fill(0, self::CLIENTES, $pago->pedido_id));
+		$this->_ver('Seis copias del aviso a la vez: un registro y un solo descuento', $exitos === self::CLIENTES
+			&& $this->_estados($pago) === 'PAGADO PAGADO' && $this->_talla(0)->stock === '4'
+			&& $this->db->where('evento_id', 'PRUEBA-VEZ')->count_all_results('eventos_pago') === 1);
+	}
+
+	// Recibe el aviso de un pago. En la prueba simultánea la orden ya está pagada
+	private function _avisar($pago, $evento_id = 'PRUEBA-VEZ')
+	{
+		if ($evento_id === 'PRUEBA-VEZ')
+		{
+			$this->mercado_pago->poner_orden($pago);
+		}
+
+		return $this->Pago_model->recibir_aviso($evento_id, $pago->codigo_externo, 'order.processed');
 	}
 
 	// Inicia un pago en la página de Mercado Pago
