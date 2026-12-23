@@ -5,7 +5,7 @@
 </div>
 <?php if ($pago && $pago->estado === 'PAGADO'): ?>
 	<dl class="ficha">
-		<div><dt>Forma de pago</dt><dd><?= $pago->metodo === 'QR' ? 'QR' : 'Tarjeta' ?></dd></div>
+		<div><dt>Forma de pago</dt><dd><?= array('QR' => 'QR', 'TARJETA' => 'Tarjeta', 'YAPE' => 'Yape', 'MERCADO_PAGO' => 'Mercado Pago')[$pago->metodo] ?></dd></div>
 		<?php if ($pago->cuotas > 1): ?>
 			<div><dt>Cuotas</dt><dd><?= (int) $pago->cuotas ?> de <?= soles(round($pago->monto / $pago->cuotas, 2)) ?>, más los intereses de tu banco, si corresponden</dd></div>
 		<?php endif; ?>

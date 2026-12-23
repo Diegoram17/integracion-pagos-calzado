@@ -11,6 +11,8 @@ class Pago_model extends CI_Model {
 	// Rechazos por pedido. Evita que usen la tienda para probar tarjetas robadas
 	const RECHAZOS_MAXIMOS = 5;
 
+	const VENCIDO = 'El tiempo para pagar terminó. No se hizo ningún cobro; elige de nuevo cómo pagar.';
+
 	public function __construct()
 	{
 		parent::__construct();
@@ -112,6 +114,63 @@ class Pago_model extends CI_Model {
 		return $this->_respuesta(FALSE, 'No se pudo hacer el cobro con tarjeta. Intenta de nuevo en unos minutos.');
 	}
 
+	// Aparta los pares y crea una orden para pagar en la página de Mercado Pago.
+	// Si todo va bien, la respuesta trae 'enlace'
+	public function iniciar_mercado_pago($pedido_id, $retorno)
+	{
+		if ( ! $this->quedan_intentos($pedido_id))
+		{
+			return $this->_sin_intentos();
+		}
+
+		$pedido = $this->db->select('codigo, correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
+		$pago = $pedido ? $this->_preparar($pedido_id, 'MERCADO_PAGO', 'MERCADO_PAGO') : $this->_respuesta(FALSE, 'El pedido no existe.');
+
+		if (is_array($pago))
+		{
+			return $pago;
+		}
+
+		$orden = $this->mercado_pago->crear_enlace($pago->referencia, $pago->monto, $pago->vence_en,
+			'Impulso 90, pedido '.$pedido->codigo, $pedido->correo, $retorno);
+
+		$guardado = $orden['exito'] && $this->db->where('id', $pago->id)->where('estado', 'PENDIENTE')
+			->update('pagos', array('codigo_externo' => $orden['datos']['codigo'], 'respuesta' => $orden['datos']['enlace']));
+
+		if ($guardado)
+		{
+			return $this->_respuesta(TRUE, 'Orden creada.') + array('enlace' => $orden['datos']['enlace']);
+		}
+
+		// Nadie recibió el enlace, así que nadie pudo pagar: es seguro anular
+		log_message('error', 'Pago '.$pago->referencia.': '.$orden['mensaje']);
+		$this->_cerrar($pago, 'ANULADO', 'No se pudo abrir Mercado Pago.');
+
+		return $this->_respuesta(FALSE, 'No se pudo abrir Mercado Pago. No se hizo ningún cobro; intenta de nuevo.');
+	}
+
+	// El cliente prefiere otra forma de pago. Primero cancela en Mercado Pago:
+	// si ya pagó, no se puede cancelar y el pago se confirma
+	public function cancelar($pedido_id)
+	{
+		$pago = $this->ultimo($pedido_id);
+
+		if ( ! $pago OR $pago->estado !== 'PENDIENTE' OR $pago->metodo !== 'MERCADO_PAGO' OR ! $pago->codigo_externo)
+		{
+			return $this->_respuesta(FALSE, 'Este pago ya no se puede cancelar.');
+		}
+
+		if ($this->mercado_pago->anular($pago->codigo_externo)['exito'])
+		{
+			$this->_cerrar($pago, 'ANULADO', 'Cancelaste el pago en Mercado Pago. No se hizo ningún cobro.');
+			return $this->_respuesta(TRUE, 'Pago cancelado.');
+		}
+
+		$this->actualizar($pedido_id);
+
+		return $this->_respuesta(FALSE, 'Mercado Pago ya está procesando este pago. Espera el resultado.');
+	}
+
 	// Pregunta a la pasarela por el último pago del pedido y guarda lo que responda.
 	// Si no responde, nada cambia y se pregunta de nuevo en la siguiente visita
 	public function actualizar($pedido_id)
@@ -145,6 +204,14 @@ class Pago_model extends CI_Model {
 		if ($consulta['datos']['estado'] !== 'NO_EXISTE')
 		{
 			$this->_aplicar($pago, $consulta['datos']);
+
+			// Mercado Pago no cierra enseguida una orden vencida: la cancela la tienda.
+			// Si el cliente está pagando justo ahora, no se deja cancelar y sigue pendiente
+			if ($consulta['datos']['estado'] === 'PENDIENTE' && $pago->metodo === 'MERCADO_PAGO'
+				&& $pago->vence_en <= date('Y-m-d H:i:s') && $this->mercado_pago->anular($pago->codigo_externo)['exito'])
+			{
+				$this->_cerrar($pago, 'ANULADO', self::VENCIDO);
+			}
 		}
 		elseif ($pago->vence_en <= date('Y-m-d H:i:s') && strtotime($pago->creado_en) <= time() - self::ESPERA_ORDEN)
 		{
@@ -171,6 +238,12 @@ class Pago_model extends CI_Model {
 		if ($datos['estado'] === 'PAGADO')
 		{
 			return $this->confirmar($pago->id, $datos);
+		}
+
+		if ($datos['estado'] === 'ANULADO')
+		{
+			$this->_cerrar($pago, 'ANULADO', self::VENCIDO);
+			return $this->_respuesta(FALSE, self::VENCIDO);
 		}
 
 		if ($datos['estado'] === 'RECHAZADO')

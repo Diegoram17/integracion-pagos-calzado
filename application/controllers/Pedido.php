@@ -117,6 +117,10 @@ class Pedido extends MY_Controller {
 				'cuotas' => $this->input->post('cuotas')
 			));
 		}
+		elseif ($medio === 'MERCADO_PAGO' && $this->_tarjeta_activa())
+		{
+			$resultado = $this->Pago_model->iniciar_mercado_pago($pedido->id, site_url('pedido/ver/'.$pedido->token));
+		}
 		else
 		{
 			$this->output->set_status_header(422);
@@ -131,7 +135,25 @@ class Pedido extends MY_Controller {
 			return;
 		}
 
-		// 303: recargar la página no vuelve a iniciar el pago
+		// 303: recargar la página no vuelve a iniciar el pago.
+		// El enlace, si hay, lleva a Mercado Pago; ya se comprobó que es suyo
+		redirect(isset($resultado['enlace']) ? $resultado['enlace'] : 'pedido/ver/'.$pedido->token, 'location', 303);
+	}
+
+	// Cancela el pago en Mercado Pago para elegir otra forma
+	public function cancelar()
+	{
+		$pedido = $this->_pedido_enviado();
+		$resultado = $this->Pago_model->cancelar($pedido->id);
+
+		if ( ! $resultado['exito'])
+		{
+			$this->output->set_status_header(409);
+			$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
+			$this->_ver_pedido($pedido, $pedido->estado === 'PAGADO' ? '' : $resultado['mensaje']);
+			return;
+		}
+
 		redirect('pedido/ver/'.$pedido->token, 'location', 303);
 	}
 
@@ -212,7 +234,7 @@ class Pedido extends MY_Controller {
 		$quedan_intentos = $this->Pago_model->quedan_intentos($pedido->id);
 
 		// Explica por qué hay que pagar otra vez, también al volver más tarde
-		if ($aviso === '' && $pago && $pago->estado === 'RECHAZADO')
+		if ($aviso === '' && $pago && ($pago->estado === 'RECHAZADO' OR ($pago->estado === 'ANULADO' && $pago->metodo === 'MERCADO_PAGO')))
 		{
 			$aviso = $pago->motivo;
 		}

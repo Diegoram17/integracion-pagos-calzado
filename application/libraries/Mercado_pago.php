@@ -8,6 +8,7 @@ require_once APPPATH.'libraries/Pasarela.php';
 class Mercado_pago implements Pasarela {
 
 	const API = 'https://api.mercadopago.com/v1/';
+	const SITIO = 'www.mercadopago.com.pe';
 
 	private $CI;
 
@@ -61,6 +62,47 @@ class Mercado_pago implements Pasarela {
 			array('incierto' => ! $respuesta['sin_enviar'] && ! $rechazo_claro));
 	}
 
+	// Crea una orden que el cliente paga en la página de Mercado Pago. Devuelve
+	// 'codigo' y 'enlace'. $retorno es la página de la tienda a la que vuelve
+	public function crear_enlace($referencia, $monto, $vence_en, $titulo, $correo, $retorno)
+	{
+		if ((string) $this->CI->config->item('mp_access_token') === '' OR $this->CI->config->item('modo_tarjeta') !== 'PRUEBAS')
+		{
+			return $this->_respuesta(FALSE, 'Mercado Pago no está configurado.');
+		}
+
+		$respuesta = $this->_llamar('POST', 'orders', array(
+			'type'               => 'online',
+			'processing_mode'    => 'manual', // la orden espera a que el cliente pague
+			'external_reference' => $referencia,
+			'total_amount'       => $monto,
+			'expiration_time'    => 'PT'.max(1, strtotime($vence_en) - time()).'S', // lo que queda de la reserva
+			'payer'              => array('email' => $correo),
+			'items'              => array(array('title' => $titulo, 'unit_price' => $monto, 'quantity' => 1)),
+			'config'             => array(
+				'online'         => array('success_url' => $retorno, 'failure_url' => $retorno, 'pending_url' => $retorno, 'auto_return' => 'all'),
+				// Sin efectivo, banca ni agentes: tardan más que la reserva
+				'payment_method' => array('not_allowed_types' => array('ticket', 'atm', 'bank_transfer'), 'max_installments' => 12)
+			)
+		), $referencia);
+
+		$orden = $respuesta['datos'];
+
+		if ( ! in_array($respuesta['http'], array(200, 201), TRUE) OR empty($orden['id']) OR empty($orden['checkout_url']))
+		{
+			return $this->_respuesta(FALSE, 'Mercado Pago no creó la orden: HTTP '.$respuesta['http'].'.');
+		}
+
+		// El cliente solo puede ser enviado a Mercado Pago
+		if (parse_url($orden['checkout_url'], PHP_URL_SCHEME) !== 'https' OR parse_url($orden['checkout_url'], PHP_URL_HOST) !== self::SITIO)
+		{
+			$this->anular($orden['id']);
+			return $this->_respuesta(FALSE, 'El enlace de pago no es de Mercado Pago.');
+		}
+
+		return $this->_respuesta(TRUE, 'Orden creada.', array('codigo' => $orden['id'], 'enlace' => $orden['checkout_url']));
+	}
+
 	public function consultar($codigo)
 	{
 		$respuesta = $this->_llamar('GET', 'orders/'.rawurlencode($codigo));
@@ -107,7 +149,15 @@ class Mercado_pago implements Pasarela {
 	// Convierte una orden en los datos que usa la tienda
 	private function _traducir($orden)
 	{
-		$pago = isset($orden['transactions']['payments'][0]) ? $orden['transactions']['payments'][0] : array();
+		$pago = array();
+
+		// En la página de Mercado Pago puede haber varios intentos: importa el aprobado, o el último
+		foreach (isset($orden['transactions']['payments']) ? $orden['transactions']['payments'] : array() as $intento)
+		{
+			$pago = $intento;
+			if (isset($pago['status']) && $pago['status'] === 'processed') break;
+		}
+
 		$detalle = isset($pago['status_detail']) ? $pago['status_detail'] : '';
 
 		// Solo se da por pagado o rechazado lo que se conoce; lo demás sigue pendiente
@@ -117,7 +167,11 @@ class Mercado_pago implements Pasarela {
 		{
 			$estado = 'PAGADO';
 		}
-		elseif (in_array($orden['status'], array('failed', 'canceled', 'expired'), TRUE))
+		elseif (in_array($orden['status'], array('canceled', 'expired'), TRUE) OR ($orden['status'] === 'failed' && $orden['status_detail'] === 'expired'))
+		{
+			$estado = 'ANULADO';
+		}
+		elseif ($orden['status'] === 'failed')
 		{
 			$estado = 'RECHAZADO';
 		}

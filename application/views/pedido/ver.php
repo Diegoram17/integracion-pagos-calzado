@@ -4,8 +4,8 @@
 $pendiente = $pedido->estado === 'PENDIENTE';
 // Un intento anulado o rechazado permite elegir otra vez
 $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'RECHAZADO'), TRUE);
-// Tras un intento fallido con tarjeta, se deja elegida
-$con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
+// Tras un intento fallido, se deja elegida la misma forma de pago
+$elegido = $llave !== '' && $pago ? $pago->metodo : 'QR';
 ?>
 
 <div class="container seccion pt-0">
@@ -30,12 +30,12 @@ $con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 					<fieldset class="medios">
 						<legend class="subtitulo">Elige cómo pagar</legend>
 						<label class="caja medio">
-							<input class="form-check-input" type="radio" name="medio" value="QR" required <?= $con_tarjeta ? '' : 'checked' ?>>
+							<input class="form-check-input" type="radio" name="medio" value="QR" required <?= $elegido === 'QR' ? 'checked' : '' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3M18 21h3M14 20v1"/></svg>
 							<span><strong>Pago con QR</strong><small>Escanea el código desde tu celular</small></span>
 						</label>
 						<label class="caja medio <?= $llave === '' ? 'medio-inactivo' : '' ?>">
-							<input class="form-check-input" type="radio" name="medio" value="TARJETA" <?= $llave === '' ? 'disabled' : '' ?> <?= $con_tarjeta ? 'checked' : '' ?>>
+							<input class="form-check-input" type="radio" name="medio" value="TARJETA" <?= $llave === '' ? 'disabled' : '' ?> <?= $elegido === 'TARJETA' ? 'checked' : '' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
 							<span><strong>Tarjeta de crédito o débito</strong><small><?php
 								if ($sin_intentos) echo 'Llegaste al máximo de intentos. Paga con QR';
@@ -43,6 +43,13 @@ $con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 								else echo 'Crédito hasta en '.Pago_model::CUOTAS_MAXIMAS.' cuotas, o débito';
 							?></small></span>
 						</label>
+						<?php if ($llave !== ''): ?>
+							<label class="caja medio">
+								<input class="form-check-input" type="radio" name="medio" value="MERCADO_PAGO" <?= $elegido === 'MERCADO_PAGO' ? 'checked' : '' ?>>
+								<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+								<span><strong>Mercado Pago</strong><small>Te llevamos a su página para pagar con tu cuenta, saldo o Yape</small></span>
+							</label>
+						<?php endif; ?>
 					</fieldset>
 					<?php // Los llena tienda.js con lo que devuelve Mercado Pago ?>
 					<input type="hidden" name="token_tarjeta">

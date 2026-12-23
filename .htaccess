@@ -13,9 +13,9 @@ RedirectMatch 403 "(?i)/(Dockerfile|composer\.json)$"
 Header always set Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" env=!pagina_pago
 
 # La página del pago también carga el formulario de tarjeta de Mercado Pago,
-# solo desde los dominios que ese formulario necesita
-SetEnvIf Request_URI "/pedido/(ver|pagar|simular)" pagina_pago
-Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://http2.mlstatic.com; connect-src 'self' https://api.mercadopago.com/bricks/ https://api.mercadopago.com/v1/ https://secure-fields.mercadopago.com https://http2.mlstatic.com; frame-src https://secure-fields.mercadopago.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" env=pagina_pago
+# solo desde los dominios que ese formulario necesita, y permite ir a pagar a su página
+SetEnvIf Request_URI "/pedido/(ver|pagar|simular|cancelar)" pagina_pago
+Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://http2.mlstatic.com; connect-src 'self' https://api.mercadopago.com/bricks/ https://api.mercadopago.com/v1/ https://secure-fields.mercadopago.com https://http2.mlstatic.com; frame-src https://secure-fields.mercadopago.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://www.mercadopago.com.pe; frame-ancestors 'none'" env=pagina_pago
 
 # Ninguna otra web puede mostrar la tienda dentro de la suya
 Header always set X-Frame-Options "DENY"

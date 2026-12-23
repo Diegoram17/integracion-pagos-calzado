@@ -17,10 +17,18 @@ class Mercado_pago_falso extends Mercado_pago {
 	{
 		$this->llamadas[] = array('metodo' => $metodo, 'ruta' => $ruta, 'cuerpo' => $cuerpo, 'clave' => $clave);
 
+		if (substr($ruta, -7) === '/cancel')
+		{
+			// Como el real: solo cancela una orden que nadie pagó
+			$libre = $this->orden['status'] === 'created';
+			$libre && $this->terminar('canceled', 'canceled');
+			return $this->_http($libre ? 200 : 409, $libre ? $this->orden : array('errors' => array(array('code' => 'cannot_cancel_order'))));
+		}
+
 		if ($metodo === 'POST')
 		{
 			$estados = array('aprobado' => array('processed', 'accredited'), 'rechazado' => array('failed', 'insufficient_amount'),
-				'en proceso' => array('processing', 'in_process'), 'cortado' => array('processed', 'accredited'));
+				'en proceso' => array('processing', 'in_process'), 'enlace' => array('created', ''), 'cortado' => array('processed', 'accredited'));
 
 			if (isset($estados[$this->caso]))
 			{
@@ -31,6 +39,11 @@ class Mercado_pago_falso extends Mercado_pago {
 					'currency' => 'PEN', 'status' => $estado, 'status_detail' => $detalle, 'last_updated_date' => '2026-12-23T13:57:55.145Z',
 					'transactions' => array('payments' => array(array('id' => 'PAYPRUEBA', 'status' => $estado, 'status_detail' => $detalle)))
 				), $this->cambios);
+
+				if ($this->caso === 'enlace')
+				{
+					$this->orden += array('checkout_url' => 'https://www.mercadopago.com.pe/checkout/v1/redirect?order_id='.$this->orden['id']);
+				}
 			}
 
 			switch ($this->caso)
@@ -90,6 +103,7 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_tarjeta();
 		$this->_probar_cuotas();
 		$this->_probar_limite();
+		$this->_probar_mercado_pago();
 		$this->_probar_tarjeta_sin_respuesta();
 		$this->_probar_tarjeta_doble_clic();
 	}
@@ -433,6 +447,57 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_ver('Con envíos a la vez tampoco se pasa del límite', $this->_cantidad($id) === 5 && $this->_reservado(0) === 0);
 	}
 
+	// Pago en la página de Mercado Pago
+	private function _probar_mercado_pago()
+	{
+		$this->_stock(9, 0);
+		list($banco, $resultado, $pago) = $this->_con_enlace();
+		$envio = $banco->llamadas ? $banco->llamadas[0]['cuerpo'] : NULL;
+		$this->_ver('Mercado Pago: aparta los pares y devuelve el enlace', $resultado['exito'] && $pago && $pago->metodo === 'MERCADO_PAGO'
+			&& $this->_estados($pago) === 'PENDIENTE PENDIENTE' && $this->_reservado(0) === 1
+			&& isset($resultado['enlace']) && strpos($resultado['enlace'], 'https://www.mercadopago.com.pe/') === 0);
+		$this->_ver('La orden lleva el importe del pedido y no dura más que la reserva', $envio && $envio['total_amount'] === '549.90'
+			&& preg_match('/\APT([0-9]+)S\z/', $envio['expiration_time'], $dura) && $dura[1] > 290 && $dura[1] <= 300);
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Mientras no pague, sigue PENDIENTE', $pago && $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$pago && $banco->terminar('processed', 'accredited');
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Al pagar allá, se confirma aquí', $pago && $this->_estados($pago) === 'PAGADO PAGADO');
+
+		list($banco, $resultado, $pago) = $this->_con_enlace();
+		$cancelado = $pago && $this->Pago_model->cancelar($pago->pedido_id)['exito'];
+		$this->_ver('Elegir otra forma de pago cancela la orden y libera los pares', $cancelado
+			&& $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
+		$this->_ver('Y permite pagar con QR', $pago && $this->Pago_model->iniciar_qr($pago->pedido_id)['exito']);
+
+		list($banco, $resultado, $pago) = $this->_con_enlace();
+		$pago && $banco->terminar('processed', 'accredited');
+		$cancelado = $pago && $this->Pago_model->cancelar($pago->pedido_id)['exito'];
+		$this->_ver('Si ya pagó, no se cancela: se confirma', $pago && ! $cancelado && $this->_estados($pago) === 'PAGADO PAGADO');
+
+		$this->_stock(9, 0); // sin los pares apartados por los casos anteriores
+		list($banco, $resultado, $pago) = $this->_con_enlace();
+		$antes = date('Y-m-d H:i:s', time() - 1);
+		$pago && $this->db->where('id', $pago->id)->update('pagos', array('vence_en' => $antes));
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$rutas = array_column($banco->llamadas, 'ruta');
+		$this->_ver('Al vencer sin pagar, la tienda cancela la orden y libera', $pago && substr(end($rutas), -7) === '/cancel'
+			&& $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
+
+		list($banco, $resultado, $pago) = $this->_con_enlace();
+		$pago && $banco->terminar('expired', 'expired');
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Una orden vencida se anula; no cuenta como tarjeta rechazada', $pago && $this->_estados($pago) === 'ANULADO PENDIENTE');
+
+		foreach (array('sin respuesta' => array(), 'enlace' => array('checkout_url' => 'https://www.mercadopago.com.pe.otro.com/x')) as $caso => $cambios)
+		{
+			$this->_stock(9, 0);
+			list($banco, $resultado, $pago) = $this->_con_enlace($caso, $cambios);
+			$this->_ver($caso === 'enlace' ? 'Un enlace a otro sitio no se usa' : 'Si no crea la orden, se anula y libera',
+				! $resultado['exito'] && $pago && $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
+		}
+	}
+
 	private function _probar_tarjeta_sin_respuesta()
 	{
 		$this->_stock(5, 0);
@@ -479,6 +544,15 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_lanzar('tarjeta', array_fill(0, self::CLIENTES, $id));
 		$this->_ver('Seis clics a la vez con tarjeta hacen un solo cobro',
 			$this->_cantidad($id) === 1 && $this->_leer($id)->estado === 'PAGADO' && $this->_talla(0)->stock === '4');
+	}
+
+	// Inicia un pago en la página de Mercado Pago
+	private function _con_enlace($caso = 'enlace', $cambios = array())
+	{
+		$banco = $this->_usar_falso($caso, $cambios);
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_mercado_pago($id, 'http://localhost/volver');
+		return array($banco, $resultado, $this->Pago_model->ultimo($id));
 	}
 
 	// Reemplaza Mercado Pago por la versión de mentira
