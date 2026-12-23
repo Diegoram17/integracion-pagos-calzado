@@ -209,6 +209,8 @@ class Pedido extends MY_Controller {
 			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
 		}
 
+		$quedan_intentos = $this->Pago_model->quedan_intentos($pedido->id);
+
 		// Explica por qué hay que pagar otra vez, también al volver más tarde
 		if ($aviso === '' && $pago && $pago->estado === 'RECHAZADO')
 		{
@@ -226,7 +228,8 @@ class Pedido extends MY_Controller {
 			'banco'   => $banco,
 			'aviso'   => $aviso,
 			// La Public Key puede verse en el navegador; el Access Token nunca sale del servidor
-			'llave'   => $this->_tarjeta_activa() ? $this->config->item('mp_public_key') : '',
+			'llave'   => $this->_tarjeta_activa() && $quedan_intentos ? $this->config->item('mp_public_key') : '',
+			'sin_intentos' => ! $quedan_intentos,
 			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
 		));
 	}

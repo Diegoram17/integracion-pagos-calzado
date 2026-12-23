@@ -8,6 +8,9 @@ class Pago_model extends CI_Model {
 	const ESPERA_ORDEN = 120;
 	const CUOTAS_MAXIMAS = 12;
 
+	// Rechazos por pedido. Evita que usen la tienda para probar tarjetas robadas
+	const RECHAZOS_MAXIMOS = 5;
+
 	public function __construct()
 	{
 		parent::__construct();
@@ -56,6 +59,14 @@ class Pago_model extends CI_Model {
 		return $this->_respuesta(FALSE, 'No se pudo crear el QR. No se hizo ningún cobro; intenta de nuevo.');
 	}
 
+	// FALSE si el pedido llegó al máximo de rechazos de Mercado Pago
+	public function quedan_intentos($pedido_id)
+	{
+		return $this->db
+			->where(array('pedido_id' => (int) $pedido_id, 'pasarela' => 'MERCADO_PAGO', 'estado' => 'RECHAZADO'))
+			->count_all_results('pagos') < self::RECHAZOS_MAXIMOS;
+	}
+
 	// Aparta los pares y cobra con Mercado Pago. Devuelve array('exito', 'mensaje').
 	// $medio llega del navegador: token, marca, tipo y cuotas. El importe sale del pedido
 	public function iniciar_tarjeta($pedido_id, $medio)
@@ -63,6 +74,11 @@ class Pago_model extends CI_Model {
 		if ( ! $this->_medio_valido($medio))
 		{
 			return $this->_respuesta(FALSE, 'Revisa los datos de la tarjeta e intenta de nuevo.');
+		}
+
+		if ( ! $this->quedan_intentos($pedido_id))
+		{
+			return $this->_sin_intentos();
 		}
 
 		$pedido = $this->db->select('correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
@@ -296,6 +312,14 @@ class Pago_model extends CI_Model {
 				: $this->_respuesta(FALSE, 'No se pudo iniciar el pago. Intenta de nuevo.');
 		}
 
+		// Se revisa otra vez con el pedido bloqueado, por si llegaron varios envíos juntos
+		if ($pasarela === 'MERCADO_PAGO' && ! $this->quedan_intentos($pedido_id))
+		{
+			$this->Reserva_model->liberar($pedido_id);
+			$this->db->trans_commit();
+			return $this->_sin_intentos();
+		}
+
 		// Importe, moneda y vencimiento salen del pedido guardado, nunca del navegador
 		$guardado = $this->db->insert('pagos', array(
 			'pedido_id'  => $pedido->id,
@@ -383,6 +407,11 @@ class Pago_model extends CI_Model {
 			->limit(1)
 			->get('pagos')
 			->row();
+	}
+
+	private function _sin_intentos()
+	{
+		return $this->_respuesta(FALSE, 'Llegaste al máximo de intentos con tarjeta para este pedido. Paga con QR.');
 	}
 
 	private function _respuesta_abierto($pago)

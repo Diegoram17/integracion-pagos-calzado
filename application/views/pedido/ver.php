@@ -37,7 +37,11 @@ $con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 						<label class="caja medio <?= $llave === '' ? 'medio-inactivo' : '' ?>">
 							<input class="form-check-input" type="radio" name="medio" value="TARJETA" <?= $llave === '' ? 'disabled' : '' ?> <?= $con_tarjeta ? 'checked' : '' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
-							<span><strong>Tarjeta de crédito o débito</strong><small><?= $llave === '' ? 'Disponible pronto' : 'Crédito hasta en '.Pago_model::CUOTAS_MAXIMAS.' cuotas, o débito' ?></small></span>
+							<span><strong>Tarjeta de crédito o débito</strong><small><?php
+								if ($sin_intentos) echo 'Llegaste al máximo de intentos. Paga con QR';
+								elseif ($llave === '') echo 'Disponible pronto';
+								else echo 'Crédito hasta en '.Pago_model::CUOTAS_MAXIMAS.' cuotas, o débito';
+							?></small></span>
 						</label>
 					</fieldset>
 					<?php // Los llena tienda.js con lo que devuelve Mercado Pago ?>

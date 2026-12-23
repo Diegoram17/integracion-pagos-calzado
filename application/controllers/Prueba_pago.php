@@ -89,6 +89,7 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_confirmar_a_la_vez();
 		$this->_probar_tarjeta();
 		$this->_probar_cuotas();
+		$this->_probar_limite();
 		$this->_probar_tarjeta_sin_respuesta();
 		$this->_probar_tarjeta_doble_clic();
 	}
@@ -97,12 +98,13 @@ class Prueba_pago extends Prueba_Controller {
 	public function cliente($accion, $pedido_id, $salida)
 	{
 		$pago = $this->Pago_model->ultimo($pedido_id);
-		$this->_usar_falso('aprobado');
+		$this->_usar_falso($accion === 'rechazo' ? 'rechazado' : 'aprobado');
 		$this->_esperar($salida);
 
 		switch ($accion)
 		{
 			case 'confirmar': $resultado = $this->Pago_model->confirmar($pago->id, $this->_aviso($pago)); break;
+			case 'rechazo':
 			case 'tarjeta': $resultado = $this->Pago_model->iniciar_tarjeta($pedido_id, $this->_medio()); break;
 			default: $resultado = $this->Pago_model->iniciar_qr($pedido_id);
 		}
@@ -383,6 +385,52 @@ class Prueba_pago extends Prueba_Controller {
 		$id = $this->_pedido(array(0 => 1));
 		$resultado = $this->Pago_model->iniciar_tarjeta($id, array('cuotas' => '3', 'tipo' => 'debit_card') + $this->_medio());
 		$this->_ver('Con débito no acepta cuotas', ! $resultado['exito'] && $this->_cantidad($id) === 0);
+	}
+
+	private function _probar_limite()
+	{
+		$this->_stock(5, 0);
+		$banco = $this->_usar_falso('rechazado');
+		$id = $this->_pedido(array(0 => 1));
+
+		for ($i = 0; $i < 5; $i++)
+		{
+			$this->Pago_model->iniciar_tarjeta($id, $this->_medio());
+		}
+
+		$this->_ver('Cinco rechazos en un pedido se permiten', $banco->cobros() === 5);
+		$banco->caso = 'aprobado';
+		$resultado = $this->Pago_model->iniciar_tarjeta($id, $this->_medio());
+		$this->_ver('El sexto intento no se envía ni aparta pares', ! $resultado['exito'] && $banco->cobros() === 5
+			&& $this->_reservado(0) === 0 && strpos($resultado['mensaje'], 'QR') !== FALSE);
+		$this->_ver('Pero todavía se puede pagar con QR', $this->Pago_model->iniciar_qr($id)['exito']);
+		$this->_ver('El límite no afecta a otro pedido',
+			$this->Pago_model->iniciar_tarjeta($this->_pedido(array(0 => 1)), $this->_medio())['exito']);
+
+		// Los intentos que no llegaron a cobrar, como un corte de internet, no cuentan
+		$banco = $this->_usar_falso('sin conexion');
+		$id = $this->_pedido(array(0 => 1));
+
+		for ($i = 0; $i < 5; $i++)
+		{
+			$this->Pago_model->iniciar_tarjeta($id, $this->_medio());
+		}
+
+		$banco->caso = 'aprobado';
+		$this->_ver('Los cortes de conexión no cuentan como rechazos', $this->Pago_model->iniciar_tarjeta($id, $this->_medio())['exito']);
+
+		// Seis envíos a la vez cuando solo queda un intento
+		$this->_stock(5, 0);
+		$banco = $this->_usar_falso('rechazado');
+		$id = $this->_pedido(array(0 => 1));
+
+		for ($i = 0; $i < 4; $i++)
+		{
+			$this->Pago_model->iniciar_tarjeta($id, $this->_medio());
+		}
+
+		$this->_lanzar('rechazo', array_fill(0, self::CLIENTES, $id));
+		$this->_ver('Con envíos a la vez tampoco se pasa del límite', $this->_cantidad($id) === 5 && $this->_reservado(0) === 0);
 	}
 
 	private function _probar_tarjeta_sin_respuesta()
