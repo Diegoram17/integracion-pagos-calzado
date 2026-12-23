@@ -6,7 +6,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // No está en GitHub Actions, porque necesita tus claves
 class Prueba_mercado_pago extends CI_Controller {
 
-	const API = 'https://api.mercadopago.com/v1/';
+	private $fallos = 0;
 
 	public function __construct()
 	{
@@ -17,7 +17,7 @@ class Prueba_mercado_pago extends CI_Controller {
 			show_404();
 		}
 
-		$this->config->load('pagos');
+		$this->load->library('mercado_pago');
 	}
 
 	public function index()
@@ -33,102 +33,77 @@ class Prueba_mercado_pago extends CI_Controller {
 			}
 		}
 
-		// El nombre del titular decide el resultado: APRO aprueba y OTHE rechaza
-		$this->_cobrar('Aprobado, correo común', 'APRO', 'prueba@example.com');
-		$codigo = $this->_cobrar('Aprobado, correo @testuser.com', 'APRO', 'comprador@testuser.com');
-		$this->_cobrar('Rechazado', 'OTHE', 'comprador@testuser.com');
-
-		if ($codigo !== NULL)
+		// El nombre del titular decide el resultado
+		foreach (array('APRO' => 'PAGADO', 'FUND' => 'RECHAZADO', 'CONT' => 'PENDIENTE') as $titular => $esperado)
 		{
-			$this->_mostrar('Consultar la orden aprobada', $this->_llamar('GET', 'orders/'.rawurlencode($codigo)));
+			$referencia = 'PRUEBA-'.bin2hex(random_bytes(8));
+			$cobro = $this->_cobrar($referencia, $titular);
+			$datos = $cobro['datos'];
+			$codigo = isset($datos['codigo']) ? $datos['codigo'] : '';
+
+			$this->_ver('Titular '.$titular.' queda '.$esperado, $cobro['exito'] && $datos['estado'] === $esperado, $cobro);
+			$this->_ver('  La orden es de prueba', strpos($codigo, 'ORDTST') === 0, $cobro);
+
+			if ($titular === 'APRO')
+			{
+				$this->_ver('  Cobró S/ 10.00 en PEN', $cobro['exito'] && $datos['monto'] === '10.00' && $datos['moneda'] === 'PEN', $cobro);
+				$consulta = $this->mercado_pago->consultar($codigo);
+				$this->_ver('  Al consultarla responde lo mismo', $consulta['datos'] === $datos, $consulta);
+
+				// Mercado Pago tarda unos segundos en mostrar una orden nueva al buscarla
+				for ($i = 0; $i < 10; $i++)
+				{
+					$busqueda = $this->mercado_pago->buscar($referencia, date('Y-m-d H:i:s'));
+					if ($busqueda['exito'] && $busqueda['datos']['estado'] !== 'NO_EXISTE') break;
+					sleep(1);
+				}
+
+				$this->_ver('  Se encuentra por la referencia', $busqueda['exito'] && $busqueda['datos']['estado'] === 'PAGADO'
+					&& $busqueda['datos']['codigo'] === $codigo, $busqueda);
+			}
 		}
+
+		$nada = $this->mercado_pago->buscar('PRUEBA-'.bin2hex(random_bytes(8)), date('Y-m-d H:i:s'));
+		$this->_ver('Una referencia sin orden responde NO_EXISTE', $nada['exito'] && $nada['datos']['estado'] === 'NO_EXISTE', $nada);
+
+		echo PHP_EOL.($this->fallos === 0 ? 'TODO CORRECTO' : 'FALLARON: '.$this->fallos).PHP_EOL;
+		exit($this->fallos === 0 ? 0 : 1);
 	}
 
-	// Pide un token para la tarjeta de prueba y cobra S/ 10.00. Devuelve el código de la orden
-	private function _cobrar($caso, $titular, $correo)
+	// Pide un token para la tarjeta pública de la documentación y cobra S/ 10.00.
+	// En la tienda, el token lo pide el navegador: el servidor nunca ve la tarjeta
+	private function _cobrar($referencia, $titular)
 	{
-		// Tarjeta pública de la documentación. En la tienda, este paso lo hace el
-		// navegador directamente con Mercado Pago: el servidor nunca ve la tarjeta
-		$tarjeta = $this->_llamar('POST', 'card_tokens?public_key='.rawurlencode($this->config->item('mp_public_key')), array(
-			'card_number'      => '5031755734530604',
-			'security_code'    => '123',
-			'expiration_month' => 11,
-			'expiration_year'  => 2030,
-			'cardholder'       => array('name' => $titular, 'identification' => array('type' => 'DNI', 'number' => '123456789'))
-		), FALSE);
-
-		if (empty($tarjeta['datos']['id']))
-		{
-			$this->_mostrar($caso.': no se obtuvo el token', $tarjeta);
-			return NULL;
-		}
-
-		$orden = $this->_llamar('POST', 'orders', array(
-			'type'               => 'online',
-			'processing_mode'    => 'automatic',
-			'external_reference' => 'PRUEBA-'.bin2hex(random_bytes(8)),
-			'total_amount'       => '10.00',
-			'payer'              => array('email' => $correo),
-			'transactions'       => array('payments' => array(array(
-				'amount'         => '10.00',
-				'payment_method' => array('id' => 'master', 'type' => 'credit_card',
-					'token' => $tarjeta['datos']['id'], 'installments' => 1)
-			)))
-		));
-
-		$this->_mostrar($caso, $orden);
-		return isset($orden['datos']['id']) ? $orden['datos']['id'] : NULL;
-	}
-
-	// Llama a la API. $con_clave FALSE cuando basta la Public Key
-	private function _llamar($metodo, $ruta, $cuerpo = NULL, $con_clave = TRUE)
-	{
-		$cabeceras = array('Content-Type: application/json');
-
-		if ($con_clave)
-		{
-			$cabeceras[] = 'Authorization: Bearer '.$this->config->item('mp_access_token');
-			$cabeceras[] = 'X-Idempotency-Key: '.bin2hex(random_bytes(16));
-		}
-
-		$curl = curl_init(self::API.$ruta);
+		$curl = curl_init('https://api.mercadopago.com/v1/card_tokens?public_key='.rawurlencode($this->config->item('mp_public_key')));
 		curl_setopt_array($curl, array(
-			CURLOPT_CUSTOMREQUEST  => $metodo,
-			CURLOPT_HTTPHEADER     => $cabeceras,
+			CURLOPT_HTTPHEADER     => array('Content-Type: application/json'),
 			CURLOPT_RETURNTRANSFER => TRUE,
-			CURLOPT_CONNECTTIMEOUT => 5,
-			CURLOPT_TIMEOUT        => 20
+			CURLOPT_TIMEOUT        => 20,
+			CURLOPT_POSTFIELDS     => json_encode(array(
+				'card_number'      => '5031755734530604',
+				'security_code'    => '123',
+				'expiration_month' => 11,
+				'expiration_year'  => 2030,
+				'cardholder'       => array('name' => $titular, 'identification' => array('type' => 'DNI', 'number' => '12345678'))
+			))
 		));
-
-		if ($cuerpo !== NULL)
-		{
-			curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($cuerpo));
-		}
-
-		$texto = curl_exec($curl);
-		$resultado = array(
-			'http'  => curl_getinfo($curl, CURLINFO_RESPONSE_CODE),
-			'error' => curl_error($curl),
-			'datos' => json_decode((string) $texto, TRUE)
-		);
+		$tarjeta = json_decode((string) curl_exec($curl), TRUE);
 		curl_close($curl);
 
-		return $resultado;
+		if (empty($tarjeta['id']))
+		{
+			return array('exito' => FALSE, 'mensaje' => 'No se obtuvo el token de la tarjeta.', 'datos' => array());
+		}
+
+		return $this->mercado_pago->crear($referencia, '10.00', 'PEN', NULL,
+			array('token' => $tarjeta['id'], 'marca' => 'master', 'tipo' => 'credit_card', 'correo' => 'prueba@example.com'));
 	}
 
-	// Muestra la respuesta sin claves ni tokens
-	private function _mostrar($caso, $resultado)
+	// Si falla, muestra la respuesta, que no contiene claves ni tokens
+	private function _ver($nombre, $correcto, $respuesta)
 	{
-		$datos = (array) $resultado['datos'];
-		array_walk_recursive($datos, function (&$valor, $campo)
-		{
-			if (preg_match('/token|key|secret/i', (string) $campo))
-			{
-				$valor = '(oculto)';
-			}
-		});
-
-		echo PHP_EOL.'== '.$caso.' (HTTP '.$resultado['http'].') '.$resultado['error'].PHP_EOL
-			.json_encode($datos, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).PHP_EOL;
+		$this->fallos += $correcto ? 0 : 1;
+		echo ($correcto ? 'OK     ' : 'FALLA  ').$nombre.PHP_EOL
+			.($correcto ? '' : '       '.json_encode($respuesta, JSON_UNESCAPED_UNICODE).PHP_EOL);
 	}
 }

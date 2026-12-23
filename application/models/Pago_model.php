@@ -4,11 +4,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // Intentos de pago de un pedido. Cada intento es una fila de la tabla pagos
 class Pago_model extends CI_Model {
 
+	// Segundos antes de creer que una orden no existe: tarda un poco en aparecer al buscarla
+	const ESPERA_ORDEN = 120;
+
 	public function __construct()
 	{
 		parent::__construct();
 		$this->load->model('Reserva_model');
-		$this->load->library('banco_qr');
+		$this->load->library(array('banco_qr', 'mercado_pago'));
 	}
 
 	// Último intento del pedido, o NULL si todavía no hay ninguno
@@ -26,21 +29,7 @@ class Pago_model extends CI_Model {
 	// Si ya hay un intento abierto, no crea otro
 	public function iniciar_qr($pedido_id)
 	{
-		$abierto = $this->_abierto($pedido_id);
-
-		if ($abierto)
-		{
-			return $this->_respuesta_abierto($abierto);
-		}
-
-		$reserva = $this->Reserva_model->reservar($pedido_id);
-
-		if ( ! $reserva['exito'])
-		{
-			return $this->_respuesta(FALSE, $reserva['mensaje']);
-		}
-
-		$pago = $this->_crear($pedido_id, 'QR', 'SIMULADOR');
+		$pago = $this->_preparar($pedido_id, 'QR', 'SIMULADOR');
 
 		if (is_array($pago))
 		{
@@ -61,28 +50,118 @@ class Pago_model extends CI_Model {
 			$this->banco_qr->anular($qr['datos']['codigo']);
 		}
 
-		$this->_cerrar_fallido($pago->id, $pedido_id, $qr['exito'] ? 'No se pudo guardar el QR.' : $qr['mensaje']);
+		$this->_cerrar($pago, 'ANULADO', $qr['exito'] ? 'No se pudo guardar el QR.' : $qr['mensaje']);
 
 		return $this->_respuesta(FALSE, 'No se pudo crear el QR. No se hizo ningún cobro; intenta de nuevo.');
 	}
 
-	// Pregunta al banco por el último pago del pedido y, si ya se pagó, lo confirma.
-	// Si el banco no responde, nada cambia y se pregunta de nuevo en la siguiente visita
+	// Aparta los pares y cobra con Mercado Pago. Devuelve array('exito', 'mensaje').
+	// $medio llega del navegador: token, marca y tipo. El importe sale del pedido
+	public function iniciar_tarjeta($pedido_id, $medio)
+	{
+		if ( ! $this->_medio_valido($medio))
+		{
+			return $this->_respuesta(FALSE, 'Revisa los datos de la tarjeta e intenta de nuevo.');
+		}
+
+		$pedido = $this->db->select('correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
+		$pago = $pedido ? $this->_preparar($pedido_id, 'TARJETA', 'MERCADO_PAGO') : $this->_respuesta(FALSE, 'El pedido no existe.');
+
+		if (is_array($pago))
+		{
+			return $pago;
+		}
+
+		// Fuera de la transacción: si Mercado Pago demora, no bloquea la base
+		$cobro = $this->mercado_pago->crear($pago->referencia, $pago->monto, $pago->moneda, $pago->vence_en,
+			array('token' => $medio['token'], 'marca' => $medio['marca'], 'tipo' => $medio['tipo'], 'correo' => $pedido->correo));
+
+		if ($cobro['exito'])
+		{
+			return $this->_aplicar($pago, $cobro['datos']);
+		}
+
+		log_message('error', 'Pago '.$pago->referencia.': '.$cobro['mensaje']);
+
+		if ($cobro['datos']['incierto'])
+		{
+			// Pudo cobrarse: queda PENDIENTE y actualizar() lo averigua por su referencia
+			return $this->_respuesta(TRUE, 'Estamos comprobando tu pago. No vuelvas a pagar.');
+		}
+
+		$this->_cerrar($pago, 'ANULADO', $cobro['mensaje']);
+
+		return $this->_respuesta(FALSE, 'No se pudo hacer el cobro con tarjeta. Intenta de nuevo en unos minutos.');
+	}
+
+	// Pregunta a la pasarela por el último pago del pedido y guarda lo que responda.
+	// Si no responde, nada cambia y se pregunta de nuevo en la siguiente visita
 	public function actualizar($pedido_id)
 	{
 		$pago = $this->ultimo($pedido_id);
 
-		if ( ! $pago OR $pago->estado !== 'PENDIENTE' OR $pago->metodo !== 'QR' OR ! $pago->codigo_externo)
+		if ( ! $pago OR $pago->estado !== 'PENDIENTE')
 		{
 			return;
 		}
 
-		$consulta = $this->banco_qr->consultar($pago->codigo_externo);
-
-		if ($consulta['exito'] && $consulta['datos']['estado'] === 'PAGADO')
+		if ($pago->codigo_externo)
 		{
-			$this->confirmar($pago->id, $consulta['datos']);
+			$pasarela = $pago->pasarela === 'MERCADO_PAGO' ? $this->mercado_pago : $this->banco_qr;
+			$consulta = $pasarela->consultar($pago->codigo_externo);
 		}
+		elseif ($pago->pasarela === 'MERCADO_PAGO')
+		{
+			$consulta = $this->mercado_pago->buscar($pago->referencia, $pago->creado_en);
+		}
+		else
+		{
+			return;
+		}
+
+		if ( ! $consulta['exito'])
+		{
+			return;
+		}
+
+		if ($consulta['datos']['estado'] !== 'NO_EXISTE')
+		{
+			$this->_aplicar($pago, $consulta['datos']);
+		}
+		elseif ($pago->vence_en <= date('Y-m-d H:i:s') && strtotime($pago->creado_en) <= time() - self::ESPERA_ORDEN)
+		{
+			// Pasaron los minutos de la reserva y la orden nunca existió
+			$this->_cerrar($pago, 'ANULADO', 'El cobro no llegó a Mercado Pago.');
+		}
+	}
+
+	// Guarda lo que respondió la pasarela: confirma, rechaza o deja pendiente
+	private function _aplicar($pago, $datos)
+	{
+		if (isset($datos['referencia']) && $datos['referencia'] !== $pago->referencia)
+		{
+			log_message('error', 'Pago '.$pago->referencia.': la pasarela respondió con la orden de otro pago.');
+			return $this->_respuesta(FALSE, 'No se pudo comprobar tu pago. No vuelvas a pagar.');
+		}
+
+		if ( ! $pago->codigo_externo)
+		{
+			$this->db->where('id', $pago->id)->where('codigo_externo', NULL)
+				->update('pagos', array('codigo_externo' => $datos['codigo']));
+		}
+
+		if ($datos['estado'] === 'PAGADO')
+		{
+			return $this->confirmar($pago->id, $datos);
+		}
+
+		if ($datos['estado'] === 'RECHAZADO')
+		{
+			$this->_cerrar($pago, 'RECHAZADO', $datos['motivo']);
+			return $this->_respuesta(FALSE, $datos['motivo']);
+		}
+
+		return $this->_respuesta(TRUE, 'Tu pago está en proceso.');
 	}
 
 	// ÚNICA función que marca PAGADO, para todas las formas de pago.
@@ -178,6 +257,24 @@ class Pago_model extends CI_Model {
 		return $consulta ? $consulta->row() : NULL;
 	}
 
+	// Aparta los pares y guarda el intento. Devuelve la fila, o una respuesta si no
+	// corresponde: por ejemplo, si ya hay un pago abierto
+	private function _preparar($pedido_id, $metodo, $pasarela)
+	{
+		$abierto = $this->_abierto($pedido_id);
+
+		if ($abierto)
+		{
+			return $this->_respuesta_abierto($abierto);
+		}
+
+		$reserva = $this->Reserva_model->reservar($pedido_id);
+
+		return $reserva['exito']
+			? $this->_crear($pedido_id, $metodo, $pasarela)
+			: $this->_respuesta(FALSE, $reserva['mensaje']);
+	}
+
 	// Guarda el intento. Devuelve la fila, o una respuesta si no corresponde crearlo
 	private function _crear($pedido_id, $metodo, $pasarela)
 	{
@@ -231,15 +328,42 @@ class Pago_model extends CI_Model {
 		return $guardado && $this->db->affected_rows() === 1;
 	}
 
-	// El cobro nunca llegó a existir: cierra el intento y devuelve los pares
-	private function _cerrar_fallido($pago_id, $pedido_id, $motivo)
+	// Termina un intento sin cobro (ANULADO o RECHAZADO) y devuelve los pares, una sola vez.
+	// Bloquea el pedido para no soltar los pares de un intento nuevo
+	private function _cerrar($pago, $estado, $motivo)
 	{
-		$this->db
-			->where('id', $pago_id)
-			->where('estado', 'PENDIENTE')
-			->update('pagos', array('estado' => 'ANULADO', 'motivo' => $motivo));
+		$this->db->trans_begin();
+		$this->_bloquear('pedidos', $pago->pedido_id);
 
-		$this->Reserva_model->liberar($pedido_id);
+		$this->db
+			->where('id', $pago->id)
+			->where('estado', 'PENDIENTE')
+			->update('pagos', array('estado' => $estado, 'motivo' => $motivo));
+
+		if ($this->db->affected_rows() === 1)
+		{
+			$this->Reserva_model->liberar($pago->pedido_id);
+		}
+
+		if ( ! $this->db->trans_status() OR ! $this->db->trans_commit())
+		{
+			$this->db->trans_rollback();
+		}
+	}
+
+	// Solo revisa la forma. Si el token es falso, Mercado Pago rechaza el cobro
+	private function _medio_valido($medio)
+	{
+		foreach (array('token' => '/\A[A-Za-z0-9]{32,33}\z/', 'marca' => '/\A[a-z_]{2,20}\z/', 'tipo' => '/\A(credit|debit)_card\z/')
+			as $campo => $forma)
+		{
+			if ( ! isset($medio[$campo]) OR ! is_string($medio[$campo]) OR ! preg_match($forma, $medio[$campo]))
+			{
+				return FALSE;
+			}
+		}
+
+		return TRUE;
 	}
 
 	// Intento que impide crear otro: en curso, pagado o por revisar
@@ -263,7 +387,7 @@ class Pago_model extends CI_Model {
 
 		return $pago->vence_en > date('Y-m-d H:i:s')
 			? $this->_respuesta(TRUE, 'Ya tienes un pago en curso.')
-			: $this->_respuesta(FALSE, 'El tiempo para pagar este QR terminó.');
+			: $this->_respuesta(FALSE, 'El tiempo para este pago terminó.');
 	}
 
 	private function _respuesta($exito, $mensaje)

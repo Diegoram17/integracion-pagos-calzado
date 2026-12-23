@@ -6,7 +6,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // este archivo se sube a GitHub; pagos.php no.
 // En internet no se edita: los datos llegan en variables de entorno.
 
-// Forma de cobro. Por ahora solo existe SIMULADOR.
+// Forma de cobro. QR: solo SIMULADOR.
+// Tarjeta: PRUEBAS usa Mercado Pago con las claves de abajo; con otro valor queda apagada.
 $config['modo_qr'] = getenv('MODO_QR') ?: 'SIMULADOR';
 $config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'SIMULADOR';
 

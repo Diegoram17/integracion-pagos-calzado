@@ -2,6 +2,76 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 require_once APPPATH.'core/Prueba_Controller.php';
+require_once APPPATH.'libraries/Mercado_pago.php';
+
+// Mercado Pago de mentira: usa la clase real, pero responde sin internet.
+// Las respuestas se copiaron de las que dio el sandbox
+class Mercado_pago_falso extends Mercado_pago {
+
+	public $llamadas = array();
+	public $caso = 'aprobado';
+	public $cambios = array();
+	private $orden = NULL;
+
+	protected function _llamar($metodo, $ruta, $cuerpo = NULL, $clave = '')
+	{
+		$this->llamadas[] = array('metodo' => $metodo, 'ruta' => $ruta, 'cuerpo' => $cuerpo, 'clave' => $clave);
+
+		if ($metodo === 'POST')
+		{
+			$estados = array('aprobado' => array('processed', 'accredited'), 'rechazado' => array('failed', 'insufficient_amount'),
+				'en proceso' => array('processing', 'in_process'), 'cortado' => array('processed', 'accredited'));
+
+			if (isset($estados[$this->caso]))
+			{
+				list($estado, $detalle) = $estados[$this->caso];
+				$this->orden = array_merge(array(
+					'id' => 'ORDTST'.strtoupper(bin2hex(random_bytes(8))), 'external_reference' => $cuerpo['external_reference'],
+					'total_amount' => $cuerpo['total_amount'], 'total_paid_amount' => $estado === 'processed' ? $cuerpo['total_amount'] : '0.00',
+					'currency' => 'PEN', 'status' => $estado, 'status_detail' => $detalle, 'last_updated_date' => '2026-12-23T13:57:55.145Z',
+					'transactions' => array('payments' => array(array('id' => 'PAYPRUEBA', 'status' => $estado, 'status_detail' => $detalle)))
+				), $this->cambios);
+			}
+
+			switch ($this->caso)
+			{
+				case 'cortado': // cobró, pero la respuesta no llegó
+				case 'sin respuesta': return $this->_http(0, NULL);
+				case 'sin conexion': return $this->_http(0, NULL, TRUE);
+				case 'clave mala': return $this->_http(401, array('errors' => array(array('code' => 'invalid_credentials'))));
+				case 'rechazado': return $this->_http(402, array('errors' => array(), 'data' => $this->orden));
+				default: return $this->_http(201, $this->orden);
+			}
+		}
+
+		if ($this->caso === 'sin respuesta')
+		{
+			return $this->_http(500, NULL);
+		}
+
+		return strpos($ruta, 'orders?') === 0
+			? $this->_http(200, array('data' => $this->orden ? array($this->orden) : array()))
+			: $this->_http(200, $this->orden);
+	}
+
+	// La orden cambia más tarde, por ejemplo tras una revisión
+	public function terminar($estado, $detalle)
+	{
+		$this->orden['status'] = $this->orden['transactions']['payments'][0]['status'] = $estado;
+		$this->orden['status_detail'] = $this->orden['transactions']['payments'][0]['status_detail'] = $detalle;
+		$this->orden['total_paid_amount'] = $estado === 'processed' ? $this->orden['total_amount'] : '0.00';
+	}
+
+	public function cobros()
+	{
+		return count(array_keys(array_column($this->llamadas, 'metodo'), 'POST'));
+	}
+
+	private function _http($codigo, $datos, $sin_enviar = FALSE)
+	{
+		return array('http' => $codigo, 'datos' => $datos, 'sin_enviar' => $sin_enviar);
+	}
+}
 
 // Pruebas del pago con QR. Solo desde la consola: php index.php prueba_pago
 class Prueba_pago extends Prueba_Controller {
@@ -17,17 +87,24 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_sin_reserva();
 		$this->_probar_consulta();
 		$this->_probar_confirmar_a_la_vez();
+		$this->_probar_tarjeta();
+		$this->_probar_tarjeta_sin_respuesta();
+		$this->_probar_tarjeta_doble_clic();
 	}
 
 	// Un clic, o un aviso del banco, de la prueba simultánea
 	public function cliente($accion, $pedido_id, $salida)
 	{
 		$pago = $this->Pago_model->ultimo($pedido_id);
+		$this->_usar_falso('aprobado');
 		$this->_esperar($salida);
 
-		$resultado = $accion === 'confirmar'
-			? $this->Pago_model->confirmar($pago->id, $this->_aviso($pago))
-			: $this->Pago_model->iniciar_qr($pedido_id);
+		switch ($accion)
+		{
+			case 'confirmar': $resultado = $this->Pago_model->confirmar($pago->id, $this->_aviso($pago)); break;
+			case 'tarjeta': $resultado = $this->Pago_model->iniciar_tarjeta($pedido_id, $this->_medio()); break;
+			default: $resultado = $this->Pago_model->iniciar_qr($pedido_id);
+		}
 
 		echo $resultado['exito'] ? 'SI' : 'NO';
 	}
@@ -223,6 +300,138 @@ class Prueba_pago extends Prueba_Controller {
 		sort($estados);
 		$this->_ver('Dos pagos tardíos por el último par: uno PAGADO y otro EN_REVISION', $ganan === 1
 			&& $estados === array('EN_REVISION PENDIENTE', 'PAGADO PAGADO') && $this->_talla(0)->stock === '0');
+	}
+
+	private function _probar_tarjeta()
+	{
+		$this->_stock(9, 0);
+		$banco = $this->_usar_falso('aprobado');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$envio = $banco->llamadas ? $banco->llamadas[0] : NULL;
+
+		$this->_ver('Tarjeta aprobada: pago y pedido PAGADO, y descuenta', $resultado['exito'] && $pago
+			&& $this->_estados($pago) === 'PAGADO PAGADO' && $this->_talla(0)->stock === '8');
+		$this->_ver('Se guarda como TARJETA de MERCADO_PAGO, con su transacción y la hora de Lima', $pago
+			&& $pago->metodo === 'TARJETA' && $pago->pasarela === 'MERCADO_PAGO' && $pago->transaccion === 'PAYPRUEBA'
+			&& $pago->pagado_en === '2026-12-23 08:57:55');
+		$this->_ver('El importe enviado es el del pedido, y la clave es la referencia', $envio
+			&& $envio['cuerpo']['total_amount'] === '549.90' && $envio['clave'] === $pago->referencia);
+		$this->_ver('El token de la tarjeta no se guarda', $pago && strpos(json_encode($pago), $this->_medio()['token']) === FALSE);
+
+		$banco = $this->_usar_falso('rechazado');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$this->_ver('Tarjeta rechazada: RECHAZADO, libera los pares y explica', ! $resultado['exito'] && $pago
+			&& $this->_estados($pago) === 'RECHAZADO PENDIENTE' && $this->_reservado(0) === 0
+			&& strpos($resultado['mensaje'], 'saldo') !== FALSE);
+		$banco->caso = 'aprobado';
+		$this->_ver('Y después se puede pagar con otra', $pago
+			&& $this->Pago_model->iniciar_tarjeta($pago->pedido_id, $this->_medio())['exito']
+			&& $this->_leer($pago->pedido_id)->estado === 'PAGADO');
+
+		foreach (array('Cobró otro importe' => array('total_paid_amount' => '1.00'), 'Cobró en otra moneda' => array('currency' => 'USD'))
+			as $caso => $cambios)
+		{
+			$this->_usar_falso('aprobado', $cambios);
+			list($resultado, $pago) = $this->_con_tarjeta();
+			$this->_ver($caso.': pago ERROR y pedido PENDIENTE',
+				! $resultado['exito'] && $pago && $this->_estados($pago) === 'ERROR PENDIENTE');
+		}
+
+		$this->_usar_falso('aprobado', array('external_reference' => 'PAG-OTRO'));
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$this->_ver('La orden es de otro pago: no se marca como pagado',
+			! $resultado['exito'] && $pago && $this->_leer($pago->pedido_id)->estado === 'PENDIENTE' && $pago->estado !== 'PAGADO');
+
+		$banco = $this->_usar_falso('en proceso');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$this->_ver('En proceso: sigue PENDIENTE', $pago && $this->_estados($pago) === 'PENDIENTE PENDIENTE' && $pago->codigo_externo);
+		$banco->terminar('processed', 'accredited');
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Y al aprobarse después, se confirma', $pago && $this->_estados($pago) === 'PAGADO PAGADO');
+
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$banco->terminar('failed', 'high_risk');
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Y si se rechaza después, libera los pares', $pago && $this->_estados($pago) === 'RECHAZADO PENDIENTE');
+
+		$banco = $this->_usar_falso('aprobado');
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_tarjeta($id, array('token' => '5031755734530604') + $this->_medio());
+		$this->_ver('Un token con otro formato no se envía ni aparta pares',
+			! $resultado['exito'] && $this->_cantidad($id) === 0 && $banco->cobros() === 0 && strpos($resultado['mensaje'], 'tarjeta') !== FALSE);
+	}
+
+	private function _probar_tarjeta_sin_respuesta()
+	{
+		$this->_stock(5, 0);
+		$banco = $this->_usar_falso('sin respuesta');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$this->_ver('Sin respuesta: sigue PENDIENTE y conserva los pares', $pago
+			&& $this->_estados($pago) === 'PENDIENTE PENDIENTE' && $this->_reservado(0) === 1);
+		$pago && $this->Pago_model->iniciar_tarjeta($pago->pedido_id, $this->_medio());
+		$this->_ver('Y reintentar no cobra otra vez', $pago && $banco->cobros() === 1 && $this->_cantidad($pago->pedido_id) === 1);
+
+		$banco->caso = 'aprobado'; // vuelve a responder, y no existe ninguna orden
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Si la orden no aparece, espera hasta que venza', $pago && $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$antes = date('Y-m-d H:i:s', time() - 1);
+		$pago && $this->db->where('id', $pago->id)->update('pagos', array('vence_en' => $antes));
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Vencido pero recién enviado, espera: la orden tarda en aparecer', $pago && $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$pago && $this->db->where('id', $pago->id)->update('pagos', array('creado_en' => date('Y-m-d H:i:s', time() - 180)));
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Vencido y sin orden, se anula y permite otro intento', $pago
+			&& $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
+
+		$banco = $this->_usar_falso('cortado');
+		list($resultado, $pago) = $this->_con_tarjeta();
+		$pendiente = $pago && $this->_estados($pago) === 'PENDIENTE PENDIENTE';
+		$pago && $this->Pago_model->actualizar($pago->pedido_id);
+		$this->_ver('Cobró pero se cortó: la encuentra por referencia y la confirma',
+			$pendiente && $this->_estados($pago) === 'PAGADO PAGADO' && $banco->cobros() === 1);
+
+		foreach (array('sin conexion' => 'Sin conexión', 'clave mala' => 'Con una clave inválida') as $caso => $texto)
+		{
+			$this->_stock(5, 0);
+			$this->_usar_falso($caso);
+			list($resultado, $pago) = $this->_con_tarjeta();
+			$this->_ver($texto.' no hubo cobro: se anula y libera', ! $resultado['exito'] && $pago
+				&& $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
+		}
+	}
+
+	private function _probar_tarjeta_doble_clic()
+	{
+		$this->_stock(5, 0);
+		$id = $this->_pedido(array(0 => 1));
+		$this->_lanzar('tarjeta', array_fill(0, self::CLIENTES, $id));
+		$this->_ver('Seis clics a la vez con tarjeta hacen un solo cobro',
+			$this->_cantidad($id) === 1 && $this->_leer($id)->estado === 'PAGADO' && $this->_talla(0)->stock === '4');
+	}
+
+	// Reemplaza Mercado Pago por la versión de mentira
+	private function _usar_falso($caso, $cambios = array())
+	{
+		$this->config->set_item('modo_tarjeta', 'PRUEBAS');
+		$this->config->set_item('mp_access_token', 'CLAVE-FALSA'); // nunca sale de aquí
+		$this->mercado_pago = new Mercado_pago_falso();
+		$this->mercado_pago->caso = $caso;
+		$this->mercado_pago->cambios = $cambios;
+		return $this->mercado_pago;
+	}
+
+	// Lo que envía el navegador al pagar con tarjeta
+	private function _medio()
+	{
+		return array('token' => str_repeat('ab12', 8), 'marca' => 'master', 'tipo' => 'credit_card');
+	}
+
+	// Paga un pedido nuevo de un par. Devuelve la respuesta y el pago guardado
+	private function _con_tarjeta()
+	{
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_tarjeta($id, $this->_medio());
+		return array($resultado, $this->Pago_model->ultimo($id));
 	}
 
 	// Pedido con su QR ya creado. Devuelve el pago
