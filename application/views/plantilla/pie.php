@@ -16,6 +16,7 @@
 	<?php if ( ! isset($paso)): ?>
 	<dialog class="panel-carro" id="panel-carro" aria-label="Tu carro"></dialog>
 	<?php endif; ?>
-	<script src="<?= base_url('assets/js/tienda.js') ?>"></script>
+	<?php // La fecha del archivo evita que el navegador use una versión vieja guardada ?>
+	<script src="<?= base_url('assets/js/tienda.js?v='.filemtime(FCPATH.'assets/js/tienda.js')) ?>"></script>
 </body>
 </html>

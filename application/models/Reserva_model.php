@@ -80,6 +80,47 @@ class Reserva_model extends CI_Model {
 		return $this->_cerrar($pedido_id, 'CONSUMIDA');
 	}
 
+	// Entrega los pares de un pedido pagado: usa los apartados o, si ya se liberaron,
+	// los toma del stock disponible. FALSE si falta alguno, sin descontar ninguno.
+	// Se llama dentro de la transacción que confirma el pago
+	public function vender($pedido_id)
+	{
+		// Si falta un par, se deshace solo hasta este punto, no toda la confirmación
+		$this->db->query('SAVEPOINT antes_de_vender');
+
+		if ($this->descontar($pedido_id))
+		{
+			return TRUE;
+		}
+
+		$correcto = $this->_cambiar_pedido($pedido_id, array('SIN_RESERVA', 'LIBERADA'), array('reserva_estado' => 'CONSUMIDA'));
+
+		foreach ($correcto ? $this->_detalle($pedido_id) : array() as $fila)
+		{
+			$cantidad = (int) $fila->cantidad;
+
+			// No toca los pares apartados por otros clientes
+			$correcto = $this->db
+				->set('stock', 'stock - '.$cantidad, FALSE)
+				->where('id', $fila->producto_talla_id)
+				->where('stock >= reservado + '.$cantidad, NULL, FALSE)
+				->update('producto_tallas') && $this->db->affected_rows() === 1;
+
+			if ( ! $correcto)
+			{
+				break;
+			}
+		}
+
+		// Tras un error de la base, quien llama deshace toda la transacción
+		if ( ! $correcto && $this->db->trans_status())
+		{
+			$this->db->query('ROLLBACK TO SAVEPOINT antes_de_vender');
+		}
+
+		return $correcto;
+	}
+
 	// Libera las reservas que pasaron su hora, aunque el cliente cerrara la página.
 	// Se llama al leer el stock y al reservar, así no hace falta una tarea programada
 	public function liberar_vencidas()

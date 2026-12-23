@@ -10,7 +10,7 @@
 	<?php endif; ?>
 	<title><?= html_escape($titulo) ?> | Impulso 90</title>
 	<link rel="stylesheet" href="<?= base_url('assets/css/bootstrap.min.css') ?>">
-	<link rel="stylesheet" href="<?= base_url('assets/css/tienda.css') ?>">
+	<link rel="stylesheet" href="<?= base_url('assets/css/tienda.css?v='.filemtime(FCPATH.'assets/css/tienda.css')) ?>">
 </head>
 <body>
 	<a class="visually-hidden-focusable" href="#contenido">Saltar al contenido</a>

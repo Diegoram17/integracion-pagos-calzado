@@ -109,7 +109,7 @@ foreach ($producto->tallas as $talla)
 					<div><dt>Amortiguación</dt><dd><?= html_escape($producto->amortiguacion) ?></dd></div>
 				<?php endif; ?>
 				<div><dt>Tallas</dt><dd>Varón 39 a 44, dama 35 a 39</dd></div>
-				<div><dt>Pago</dt><dd>QR o tarjeta</dd></div>
+				<div><dt>Pago</dt><dd>Tarjeta, Yape o Mercado Pago</dd></div>
 			</dl>
 		</div>
 	</div>

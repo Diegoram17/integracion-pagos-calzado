@@ -6,9 +6,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // este archivo se sube a GitHub; pagos.php no.
 // En internet no se edita: los datos llegan en variables de entorno.
 
-// Forma de cobro. Por ahora solo existe SIMULADOR.
-$config['modo_qr'] = getenv('MODO_QR') ?: 'SIMULADOR';
-$config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'SIMULADOR';
+// Tarjeta, Yape y Mercado Pago. PRUEBAS usa las claves de abajo; con otro valor
+// quedan apagados y la tienda no puede cobrar.
+$config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'APAGADO';
 
 // Minutos que se reservan los pares al iniciar el pago
 $config['minutos_reserva'] = 5;
+
+// Mercado Pago: claves de PRUEBA (Tus integraciones > la aplicacion > Credenciales > Prueba).
+// La Public Key puede verse en el navegador. El Access Token es secreto: solo lo usa el servidor
+$config['mp_public_key'] = getenv('MP_PUBLIC_KEY') ?: '';
+$config['mp_access_token'] = getenv('MP_ACCESS_TOKEN') ?: '';

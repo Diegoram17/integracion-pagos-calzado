@@ -75,56 +75,76 @@ class Pedido extends MY_Controller {
 		$this->_ver_pedido($pedido);
 	}
 
+	// La página pregunta aquí cada pocos segundos si cambió el pago.
+	// El estado sale de la pasarela y de la base; el navegador solo lo muestra
+	public function estado($token = '')
+	{
+		$pedido = $this->Pedido_model->obtener_por_token($token);
+
+		if ($pedido === NULL)
+		{
+			show_404();
+		}
+
+		$this->Pago_model->actualizar($pedido->id);
+		$pago = $this->Pago_model->ultimo($pedido->id);
+
+		$this->_proteger_pagina();
+		$this->output
+			->set_content_type('application/json')
+			->set_output(json_encode(array('estado' => $pago ? $pago->estado : NULL)));
+	}
+
 	// Inicia el pago. El token viaja en el formulario, no en la dirección
 	public function pagar()
 	{
 		$pedido = $this->_pedido_enviado();
 
-		if ($this->input->post('medio') !== 'QR')
-		{
-			$this->output->set_status_header(422);
-			$this->_ver_pedido($pedido, 'Elige una forma de pago disponible.');
-			return;
-		}
+		$medio = $this->input->post('medio');
 
-		$resultado = $this->Pago_model->iniciar_qr($pedido->id);
+		if ($medio === 'TARJETA' && $this->_tarjeta_activa())
+		{
+			// Mercado Pago cambió la tarjeta por un token: es lo único que llega aquí.
+			// Si el navegador enviara un importe, se ignora
+			$resultado = $this->Pago_model->iniciar_tarjeta($pedido->id, array(
+				'token'  => $this->input->post('token_pago'),
+				'marca'  => $this->input->post('marca'),
+				'tipo'   => $this->input->post('tipo'),
+				'cuotas' => $this->input->post('cuotas')
+			));
+		}
+		elseif ($medio === 'YAPE' && $this->_tarjeta_activa())
+		{
+			$resultado = $this->Pago_model->iniciar_yape($pedido->id, $this->input->post('token_pago'));
+		}
+		elseif ($medio === 'MERCADO_PAGO' && $this->_tarjeta_activa())
+		{
+			$resultado = $this->Pago_model->iniciar_mercado_pago($pedido->id, site_url('pedido/ver/'.$pedido->token));
+		}
+		else
+		{
+			$resultado = array('exito' => FALSE, 'mensaje' => 'Elige una forma de pago disponible.');
+		}
 
 		if ( ! $resultado['exito'])
 		{
-			$this->output->set_status_header(409);
-			$this->_ver_pedido($this->Pedido_model->obtener_por_token($pedido->token), $resultado['mensaje']);
-			return;
+			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
 		}
 
-		// 303: recargar la página no vuelve a iniciar el pago
-		redirect('pedido/ver/'.$pedido->token, 'location', 303);
+		// 303: recargar la página no vuelve a iniciar el pago.
+		// El enlace, si hay, lleva a Mercado Pago; ya se comprobó que es suyo
+		redirect(isset($resultado['enlace']) ? $resultado['enlace'] : 'pedido/ver/'.$pedido->token, 'location', 303);
 	}
 
-	// Panel de práctica: hace de cliente que paga desde su banco.
-	// Solo avisa al banco simulado; no cambia el pedido ni el pago
-	public function simular()
+	// Cancela el pago en Mercado Pago para elegir otra forma
+	public function cancelar()
 	{
-		if ( ! $this->_en_simulador())
-		{
-			show_404();
-		}
-
 		$pedido = $this->_pedido_enviado();
-		$pago = $this->Pago_model->ultimo($pedido->id);
-		$importe = $this->input->post('importe');
-
-		if ( ! $pago OR $pago->metodo !== 'QR' OR ! $pago->codigo_externo OR ! in_array($importe, array('correcto', 'distinto'), TRUE))
-		{
-			show_404();
-		}
-
-		$resultado = $this->banco_qr->simular_pago($pago->codigo_externo, $importe === 'correcto' ? $pago->monto : '1.00');
+		$resultado = $this->Pago_model->cancelar($pedido->id);
 
 		if ( ! $resultado['exito'])
 		{
-			$this->output->set_status_header(409);
-			$this->_ver_pedido($pedido, $resultado['mensaje']);
-			return;
+			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
 		}
 
 		redirect('pedido/ver/'.$pedido->token, 'location', 303);
@@ -145,40 +165,75 @@ class Pedido extends MY_Controller {
 		return $pedido;
 	}
 
-	private function _en_simulador()
+	// Tarjeta, Yape y Mercado Pago se ofrecen solo si están encendidos y con sus dos claves
+	private function _tarjeta_activa()
 	{
-		return $this->config->item('modo_qr') === 'SIMULADOR';
+		return $this->config->item('modo_tarjeta') === 'PRUEBAS'
+			&& $this->config->item('mp_public_key') && $this->config->item('mp_access_token');
 	}
 
-	private function _ver_pedido($pedido, $aviso = '')
+	// Muestra el aviso en la página del pedido. Se redirige para que recargar
+	// no envíe el pago otra vez. La cookie dura lo justo y se borra al leerla
+	private function _volver_con_aviso($pedido, $aviso)
 	{
-		$this->Reserva_model->liberar_vencidas();
-		$pago = $this->Pago_model->ultimo($pedido->id);
-		$banco = NULL;
+		$this->input->set_cookie('aviso_pago', $aviso, 60);
+		redirect('pedido/ver/'.$pedido->token, 'location', 303);
+	}
 
-		// Lo que sabe el banco simulado, solo para el panel de práctica
-		if ($pago && $pago->codigo_externo && $this->_en_simulador())
+	private function _ver_pedido($pedido)
+	{
+		$aviso = (string) $this->input->cookie('aviso_pago');
+
+		if ($aviso !== '')
 		{
-			$consulta = $this->banco_qr->consultar($pago->codigo_externo);
-			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
+			$this->input->set_cookie('aviso_pago', '', '');
 		}
 
-		// El token va en la dirección: no se comparte, no se indexa ni se guarda
+		// Primero el pago: si ya se pagó, sus pares no deben volver a la venta.
+		// Así también se confirma sin JavaScript o si el cliente vuelve después
+		$this->Pago_model->actualizar($pedido->id);
+		$this->Reserva_model->liberar_vencidas();
+		$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
+		$pago = $this->Pago_model->ultimo($pedido->id);
+
+		// Un aviso viejo no debe contradecir un pago confirmado
+		if ($pedido->estado === 'PAGADO')
+		{
+			$aviso = '';
+		}
+
+		$quedan_intentos = $this->Pago_model->quedan_intentos($pedido->id);
+
+		// Explica por qué hay que pagar otra vez, también al volver más tarde
+		if ($aviso === '' && $pago && ($pago->estado === 'RECHAZADO' OR ($pago->estado === 'ANULADO' && $pago->metodo === 'MERCADO_PAGO')))
+		{
+			$aviso = $pago->motivo;
+		}
+
+		$this->_proteger_pagina();
+
+		$this->load->view('pedido/ver', array(
+			'titulo'  => 'Pedido '.$pedido->codigo,
+			// Con el pago confirmado, los tres pasos quedan terminados
+			'paso'    => $pedido->estado === 'PAGADO' ? 4 : 3,
+			'privada' => TRUE,
+			'pedido'  => $pedido,
+			'pago'    => $pago,
+			'aviso'   => $aviso,
+			// La Public Key puede verse en el navegador; el Access Token nunca sale del servidor
+			'llave'   => $this->_tarjeta_activa() && $quedan_intentos ? $this->config->item('mp_public_key') : '',
+			'sin_intentos' => ! $quedan_intentos,
+			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
+		));
+	}
+
+	// El token va en la dirección: no se comparte, no se indexa ni se guarda
+	private function _proteger_pagina()
+	{
 		$this->output
 			->set_header('Referrer-Policy: no-referrer')
 			->set_header('X-Robots-Tag: noindex, nofollow')
 			->set_header('Cache-Control: no-store');
-
-		$this->load->view('pedido/ver', array(
-			'titulo'  => 'Pedido '.$pedido->codigo,
-			'paso'    => 3,
-			'privada' => TRUE,
-			'pedido'  => $pedido,
-			'pago'    => $pago,
-			'banco'   => $banco,
-			'aviso'   => $aviso,
-			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
-		));
 	}
 
 	// Líneas del carro. Si está vacío o falta stock, vuelve al carro, que explica el problema

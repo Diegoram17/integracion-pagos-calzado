@@ -102,7 +102,6 @@ abstract class Prueba_Controller extends CI_Controller {
 		{
 			foreach ($this->db->where('pedido_id', $id)->get('pagos')->result() as $pago)
 			{
-				$this->db->where('codigo', (string) $pago->codigo_externo)->delete('simulador_pasarela');
 				$this->db->where('id', $pago->id)->delete('pagos');
 			}
 

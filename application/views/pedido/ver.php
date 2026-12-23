@@ -4,6 +4,9 @@
 $pendiente = $pedido->estado === 'PENDIENTE';
 // Un intento anulado o rechazado permite elegir otra vez
 $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'RECHAZADO'), TRUE);
+// Tras un intento fallido, se deja elegida la misma forma de pago
+$elegido = $pago && $pago->metodo !== 'QR' ? $pago->metodo : 'TARJETA';
+$yape_disponible = $pedido->total <= Pago_model::LIMITE_YAPE;
 ?>
 
 <div class="container seccion pt-0">
@@ -19,24 +22,76 @@ $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'R
 				<div class="alert alert-warning" role="alert"><?= html_escape($aviso) ?></div>
 			<?php endif; ?>
 
-			<?php if ($en_curso): ?>
-				<?php $this->load->view('pedido/qr'); ?>
+			<?php if ($pedido->estado === 'PAGADO'): ?>
+				<?php $this->load->view('pedido/pagado'); ?>
+			<?php elseif ($en_curso): ?>
+				<?php $this->load->view('pedido/en_proceso'); ?>
+			<?php elseif ($pendiente && $llave === ''): ?>
+				<div class="alert alert-warning"><?= $sin_intentos
+					? 'Llegaste al máximo de intentos para este pedido. Haz un pedido nuevo.'
+					: 'Los pagos no están disponibles por el momento. Intenta de nuevo en unos minutos.' ?></div>
 			<?php elseif ($pendiente): ?>
+				<?php // Las opciones van fuera del formulario, unidas con form="form-pago": el de Mercado Pago
+				// trae su propio <form>, y uno no puede ir dentro de otro ?>
 				<?= form_open('pedido/pagar', array('id' => 'form-pago'), array('token' => $pedido->token)) ?>
-					<fieldset class="medios">
-						<legend class="subtitulo">Elige cómo pagar</legend>
-						<label class="caja medio">
-							<input class="form-check-input" type="radio" name="medio" value="QR" required checked>
-							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3M18 21h3M14 20v1"/></svg>
-							<span><strong>Pago con QR</strong><small>Escanea el código desde tu celular</small></span>
-						</label>
-						<label class="caja medio medio-inactivo">
-							<input class="form-check-input" type="radio" name="medio" value="TARJETA" disabled>
-							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
-							<span><strong>Tarjeta de crédito o débito</strong><small>Disponible pronto</small></span>
-						</label>
-					</fieldset>
+					<?php // Los llena tienda.js con lo que devuelve Mercado Pago ?>
+					<input type="hidden" name="token_pago">
+					<input type="hidden" name="marca">
+					<input type="hidden" name="tipo">
+					<input type="hidden" name="cuotas">
 				<?= form_close() ?>
+				<fieldset class="medios">
+					<legend class="subtitulo">Elige cómo pagar</legend>
+					<div class="caja medio">
+						<label class="medio-titulo">
+							<input class="form-check-input" type="radio" name="medio" value="TARJETA" form="form-pago" required <?= $elegido === 'TARJETA' ? 'checked' : '' ?>>
+							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
+							<span><strong>Tarjeta de crédito o débito</strong><small>Crédito hasta en <?= Pago_model::CUOTAS_MAXIMAS ?> cuotas, o débito</small></span>
+						</label>
+						<div class="medio-cuerpo" id="tarjeta" data-llave="<?= html_escape($llave) ?>" data-importe="<?= html_escape($pedido->total) ?>"
+							data-cuotas="<?= Pago_model::CUOTAS_MAXIMAS ?>" data-texto="Pagar <?= soles($pedido->total) ?>" data-correo="<?= html_escape($pedido->correo) ?>">
+							<noscript><p>Para pagar con tarjeta, activa JavaScript en tu navegador.</p></noscript>
+							<p class="mb-0" id="aviso-tarjeta" role="status" hidden>Cargando el formulario de Mercado Pago.</p>
+							<div id="formulario-tarjeta"></div>
+							<p class="text-secondary small mb-0">Con tarjeta de crédito, las cuotas aparecen al escribir el número.</p>
+						</div>
+					</div>
+					<div class="caja medio <?= $yape_disponible ? '' : 'medio-inactivo' ?>">
+						<label class="medio-titulo">
+							<input class="form-check-input" type="radio" name="medio" value="YAPE" form="form-pago" <?= $yape_disponible ? '' : 'disabled' ?> <?= $elegido === 'YAPE' ? 'checked' : '' ?>>
+							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
+							<span><strong>Yape</strong><small><?= $yape_disponible ? 'Con tu celular y el código de aprobación de la app' : 'Disponible hasta S/ '.Pago_model::LIMITE_YAPE.' por pago' ?></small></span>
+						</label>
+						<?php // Estos campos no llevan name ni form: el celular y el código no se envían a la tienda ?>
+						<div class="medio-cuerpo" id="yape" data-prueba="<?= $this->config->item('modo_tarjeta') === 'PRUEBAS' ? '1' : '' ?>">
+							<noscript><p>Para pagar con Yape, activa JavaScript en tu navegador.</p></noscript>
+							<p>Abre Yape, busca <strong>Código de aprobación</strong> y escríbelo aquí.</p>
+							<div class="row g-3">
+								<div class="col-sm-6">
+									<label class="form-label" for="yape-celular">Celular de Yape</label>
+									<input class="form-control form-control-lg" id="yape-celular" type="tel" inputmode="numeric" maxlength="9" autocomplete="tel-national" aria-describedby="yape-error">
+								</div>
+								<div class="col-sm-6">
+									<label class="form-label" for="yape-codigo">Código de aprobación</label>
+									<input class="form-control form-control-lg" id="yape-codigo" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-describedby="yape-error">
+								</div>
+							</div>
+							<p class="texto-error" id="yape-error" role="alert" hidden></p>
+							<button class="btn btn-principal btn-lg mt-3" id="yape-pagar" type="button">Pagar <?= soles($pedido->total) ?></button>
+						</div>
+					</div>
+					<div class="caja medio">
+						<label class="medio-titulo">
+							<input class="form-check-input" type="radio" name="medio" value="MERCADO_PAGO" form="form-pago" <?= $elegido === 'MERCADO_PAGO' ? 'checked' : '' ?>>
+							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+							<span><strong>Mercado Pago</strong><small>Te llevamos a su página para pagar con tu cuenta, saldo o Yape</small></span>
+						</label>
+						<div class="medio-cuerpo">
+							<p>Al tocar Pagar irás a la página de Mercado Pago. Al terminar, vuelves aquí.</p>
+							<button class="btn btn-principal btn-lg" type="submit" form="form-pago">Pagar <?= soles($pedido->total) ?></button>
+						</div>
+					</div>
+				</fieldset>
 				<p class="text-secondary mt-3 mb-0">Al tocar Pagar, apartamos tus pares por <?= (int) $this->config->item('minutos_reserva') ?> minutos.</p>
 			<?php endif; ?>
 		</section>
@@ -60,9 +115,6 @@ $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'R
 					<div><dt>IGV (18 %)</dt><dd><?= soles($pedido->igv) ?></dd></div>
 					<div class="total"><dt>Total</dt><dd><?= soles($pedido->total) ?></dd></div>
 				</dl>
-				<?php if ($pendiente && ! $en_curso): ?>
-					<button class="btn btn-principal btn-lg w-100" type="submit" form="form-pago">Pagar <?= soles($pedido->total) ?></button>
-				<?php endif; ?>
 			</div>
 			<p class="mt-3 mb-0"><a href="<?= site_url() ?>">Volver a la tienda</a></p>
 		</section>

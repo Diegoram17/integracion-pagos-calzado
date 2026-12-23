@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 // Contrato común de las pasarelas de pago. La tienda solo usa estas funciones,
-// así se puede cambiar el simulador por una pasarela real sin rehacer la tienda.
+// así se puede cambiar de pasarela sin rehacer la tienda.
 // Todas devuelven: array('exito' => bool, 'mensaje' => texto, 'datos' => arreglo)
 interface Pasarela {
 

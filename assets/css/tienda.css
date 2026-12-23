@@ -149,8 +149,8 @@ p.panel-lista { padding-top: 1.25rem; }
 .pasos li + li::before { content: ""; position: absolute; top: 1rem; right: calc(50% + 1.25rem); width: calc(100% - 2.5rem); height: 2px; background: var(--linea); }
 .pasos span { display: grid; place-items: center; width: 2rem; height: 2rem; margin: 0 auto .375rem; border: 2px solid var(--linea); border-radius: 50%; }
 .pasos .hecho, .pasos [aria-current] { color: var(--tinta); }
-.pasos .hecho span { border-color: var(--tinta); background: var(--tinta); color: #fff; }
-.pasos [aria-current] span { border-color: var(--tinta); }
+.pasos .hecho span, .pasos [aria-current] span { border-color: var(--tinta); background: var(--tinta); color: #fff; }
+.pasos i { font-style: normal; }
 .pasos li.hecho + li::before { background: var(--tinta); }
 .caja { padding: 1.25rem; border: 1px solid var(--linea); border-radius: .75rem; }
 .carro.caja { padding-block: 0; }
@@ -158,25 +158,18 @@ p.panel-lista { padding-top: 1.25rem; }
 .caja .totales { margin-bottom: 1.25rem; }
 .caja > .totales:first-child { padding-top: 0; border-top: 0; }
 .caja > .totales:last-child { margin-bottom: 0; }
-.medio { display: flex; align-items: center; gap: 1rem; margin-bottom: .75rem; }
-.medio .form-check-input { flex: 0 0 auto; margin: 0; }
-.medio svg { flex: 0 0 auto; }
-.medio small { display: block; color: var(--gris); font-size: .9375rem; }
-.medios .medio:not(.medio-inactivo) { cursor: pointer; }
-.medio:has(input:checked) { border-color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }
+.medio { margin-bottom: .75rem; padding: 0; scroll-margin: 5.25rem 0 1rem; }
+.medio-titulo { display: flex; align-items: center; gap: 1rem; padding: 1.25rem; }
+/* Solo se despliega la forma de pago elegida; funciona también sin JavaScript */
+.medio-cuerpo { display: none; padding: 0 1.25rem 1.25rem; }
+.medio:has([name="medio"]:checked) .medio-cuerpo { display: block; }
+.medio-titulo .form-check-input { flex: 0 0 auto; margin: 0; }
+.medio-titulo svg { flex: 0 0 auto; }
+.medio-titulo small { display: block; color: var(--gris); font-size: .9375rem; }
+.medio:not(.medio-inactivo) .medio-titulo { cursor: pointer; }
+.medio:has([name="medio"]:checked) { border-color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }
 .medio-inactivo { background: var(--foto); color: var(--gris); }
 
-/* Pago con QR en curso y panel de práctica */
-.pago-qr { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1.5rem; }
-.pago-qr img { width: 15rem; max-width: 100%; height: auto; border: 1px solid var(--linea); border-radius: .5rem; }
-.pago-qr dl { margin: 0; }
-.pago-qr dt { color: var(--gris); font-size: .9375rem; font-weight: 400; }
-.pago-qr dd { margin-bottom: .75rem; font-weight: 600; }
-.pago-qr .monto { font-size: 1.5rem; }
-.practica { margin-top: 1rem; border-style: dashed; }
-@media (max-width: 575.98px) {
-	.pago-qr { grid-template-columns: 1fr; justify-items: center; text-align: center; }
-}
 .texto-error { margin: .5rem 0 0; color: var(--error); font-size: .9375rem; }
 
 .btn-principal { --bs-btn-color: #fff; --bs-btn-bg: var(--azul); --bs-btn-border-color: var(--azul);
