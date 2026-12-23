@@ -76,7 +76,7 @@ class Pedido extends MY_Controller {
 	}
 
 	// La página pregunta aquí cada pocos segundos si cambió el pago.
-	// El estado sale del banco y de la base; el navegador solo lo muestra
+	// El estado sale de la pasarela y de la base; el navegador solo lo muestra
 	public function estado($token = '')
 	{
 		$pedido = $this->Pedido_model->obtener_por_token($token);
@@ -102,11 +102,7 @@ class Pedido extends MY_Controller {
 
 		$medio = $this->input->post('medio');
 
-		if ($medio === 'QR')
-		{
-			$resultado = $this->Pago_model->iniciar_qr($pedido->id);
-		}
-		elseif ($medio === 'TARJETA' && $this->_tarjeta_activa())
+		if ($medio === 'TARJETA' && $this->_tarjeta_activa())
 		{
 			// Mercado Pago cambió la tarjeta por un token: es lo único que llega aquí.
 			// Si el navegador enviara un importe, se ignora
@@ -154,34 +150,6 @@ class Pedido extends MY_Controller {
 		redirect('pedido/ver/'.$pedido->token, 'location', 303);
 	}
 
-	// Panel de práctica: hace de cliente que paga desde su banco.
-	// Solo avisa al banco simulado; no cambia el pedido ni el pago
-	public function simular()
-	{
-		if ( ! $this->_en_simulador())
-		{
-			show_404();
-		}
-
-		$pedido = $this->_pedido_enviado();
-		$pago = $this->Pago_model->ultimo($pedido->id);
-		$importe = $this->input->post('importe');
-
-		if ( ! $pago OR $pago->metodo !== 'QR' OR ! $pago->codigo_externo OR ! in_array($importe, array('correcto', 'distinto'), TRUE))
-		{
-			show_404();
-		}
-
-		$resultado = $this->banco_qr->simular_pago($pago->codigo_externo, $importe === 'correcto' ? $pago->monto : '1.00');
-
-		if ( ! $resultado['exito'])
-		{
-			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
-		}
-
-		redirect('pedido/ver/'.$pedido->token, 'location', 303);
-	}
-
 	// Pedido del formulario enviado. Solo acepta POST, que CodeIgniter revisa con CSRF
 	private function _pedido_enviado()
 	{
@@ -202,11 +170,6 @@ class Pedido extends MY_Controller {
 	{
 		return $this->config->item('modo_tarjeta') === 'PRUEBAS'
 			&& $this->config->item('mp_public_key') && $this->config->item('mp_access_token');
-	}
-
-	private function _en_simulador()
-	{
-		return $this->config->item('modo_qr') === 'SIMULADOR';
 	}
 
 	// Muestra el aviso en la página del pedido. Se redirige para que recargar
@@ -232,19 +195,11 @@ class Pedido extends MY_Controller {
 		$this->Reserva_model->liberar_vencidas();
 		$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
 		$pago = $this->Pago_model->ultimo($pedido->id);
-		$banco = NULL;
 
 		// Un aviso viejo no debe contradecir un pago confirmado
 		if ($pedido->estado === 'PAGADO')
 		{
 			$aviso = '';
-		}
-
-		// Lo que sabe el banco simulado, solo para el panel de práctica
-		if ($pago && $pago->metodo === 'QR' && $pago->codigo_externo && $this->_en_simulador())
-		{
-			$consulta = $this->banco_qr->consultar($pago->codigo_externo);
-			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
 		}
 
 		$quedan_intentos = $this->Pago_model->quedan_intentos($pedido->id);
@@ -264,7 +219,6 @@ class Pedido extends MY_Controller {
 			'privada' => TRUE,
 			'pedido'  => $pedido,
 			'pago'    => $pago,
-			'banco'   => $banco,
 			'aviso'   => $aviso,
 			// La Public Key puede verse en el navegador; el Access Token nunca sale del servidor
 			'llave'   => $this->_tarjeta_activa() && $quedan_intentos ? $this->config->item('mp_public_key') : '',

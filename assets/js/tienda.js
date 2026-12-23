@@ -163,46 +163,25 @@
 	});
 })();
 
-// Paso Pago: evita el doble envío y muestra el tiempo que queda.
-// El servidor decide el vencimiento; aquí solo se cuenta
+// Paso Pago: evita el doble envío
 (function () {
 	var formulario = document.getElementById('form-pago');
-	var reloj = document.getElementById('tiempo-qr');
 
-	if (formulario) {
-		// QR y Mercado Pago tienen cada uno su botón
-		var apagar = function (si) {
-			document.querySelectorAll('button[form="form-pago"]').forEach(function (boton) { boton.disabled = si; });
-		};
+	if (!formulario) return;
 
-		formulario.addEventListener('submit', function () { apagar(true); });
+	var apagar = function (si) {
+		document.querySelectorAll('button[form="form-pago"]').forEach(function (boton) { boton.disabled = si; });
+	};
 
-		// Al volver con el botón Atrás, el navegador puede conservar el botón apagado
-		window.addEventListener('pageshow', function () {
-			apagar(false);
-		});
-	}
+	formulario.addEventListener('submit', function () { apagar(true); });
 
-	if (!reloj) return;
-
-	var final = Date.now() + Number(reloj.dataset.segundos) * 1000;
-
-	function contar() {
-		var quedan = Math.max(0, Math.ceil((final - Date.now()) / 1000));
-		reloj.textContent = Math.floor(quedan / 60) + ':' + String(quedan % 60).padStart(2, '0');
-
-		if (quedan === 0) {
-			clearInterval(repetir);
-			// Un segundo más, para que el servidor ya lo considere vencido
-			setTimeout(function () { window.location.reload(); }, 1000);
-		}
-	}
-
-	var repetir = setInterval(contar, 1000);
-	contar();
+	// Al volver con el botón Atrás, el navegador puede conservar el botón apagado
+	window.addEventListener('pageshow', function () {
+		apagar(false);
+	});
 })();
 
-// Pago en curso, con QR o tarjeta: pregunta al servidor si cambió. Al cambiar, recarga
+// Pago en curso: pregunta al servidor si cambió. Al cambiar, recarga
 // y el servidor muestra el resultado; el navegador nunca decide que está pagado
 (function () {
 	var caja = document.querySelector('[data-estado]');
@@ -266,7 +245,7 @@
 	}
 
 	function fallo() {
-		avisar('No se pudo cargar el formulario de tarjeta. Recarga la página o paga con QR.');
+		avisar('No se pudo cargar el formulario de tarjeta. Recarga la página o elige otra forma de pago.');
 	}
 
 	function crear(mp) {

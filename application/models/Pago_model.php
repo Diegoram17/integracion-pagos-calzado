@@ -20,7 +20,7 @@ class Pago_model extends CI_Model {
 	{
 		parent::__construct();
 		$this->load->model('Reserva_model');
-		$this->load->library(array('banco_qr', 'mercado_pago'));
+		$this->load->library('mercado_pago');
 	}
 
 	// Último intento del pedido, o NULL si todavía no hay ninguno
@@ -32,36 +32,6 @@ class Pago_model extends CI_Model {
 			->limit(1)
 			->get('pagos')
 			->row();
-	}
-
-	// Aparta los pares y pide un QR al banco. Devuelve array('exito', 'mensaje').
-	// Si ya hay un intento abierto, no crea otro
-	public function iniciar_qr($pedido_id)
-	{
-		$pago = $this->_preparar($pedido_id, 'QR', 'SIMULADOR');
-
-		if (is_array($pago))
-		{
-			return $pago;
-		}
-
-		// El banco se llama fuera de la transacción: si demora, no bloquea la base
-		$qr = $this->banco_qr->crear($pago->referencia, $pago->monto, $pago->moneda, $pago->vence_en);
-
-		if ($qr['exito'] && $this->_guardar_qr($pago->id, $qr['datos']))
-		{
-			return $this->_respuesta(TRUE, 'QR creado.');
-		}
-
-		if ($qr['exito'])
-		{
-			// El banco creó el QR, pero la tienda no pudo guardarlo: nadie debe pagarlo
-			$this->banco_qr->anular($qr['datos']['codigo']);
-		}
-
-		$this->_cerrar($pago, 'ANULADO', $qr['exito'] ? 'No se pudo guardar el QR.' : $qr['mensaje']);
-
-		return $this->_respuesta(FALSE, 'No se pudo crear el QR. No se hizo ningún cobro; intenta de nuevo.');
 	}
 
 	// FALSE si el pedido llegó al máximo de rechazos de Mercado Pago
@@ -99,7 +69,7 @@ class Pago_model extends CI_Model {
 			return $this->_respuesta(FALSE, 'Yape permite pagar hasta S/ '.self::LIMITE_YAPE.'. Elige otra forma de pago.');
 		}
 
-		$pago = $pedido ? $this->_preparar($pedido_id, $metodo, 'MERCADO_PAGO', (int) $medio['cuotas']) : $this->_respuesta(FALSE, 'El pedido no existe.');
+		$pago = $pedido ? $this->_preparar($pedido_id, $metodo, (int) $medio['cuotas']) : $this->_respuesta(FALSE, 'El pedido no existe.');
 
 		if (is_array($pago))
 		{
@@ -153,7 +123,7 @@ class Pago_model extends CI_Model {
 		}
 
 		$pedido = $this->db->select('codigo, correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
-		$pago = $pedido ? $this->_preparar($pedido_id, 'MERCADO_PAGO', 'MERCADO_PAGO') : $this->_respuesta(FALSE, 'El pedido no existe.');
+		$pago = $pedido ? $this->_preparar($pedido_id, 'MERCADO_PAGO') : $this->_respuesta(FALSE, 'El pedido no existe.');
 
 		if (is_array($pago))
 		{
@@ -213,18 +183,12 @@ class Pago_model extends CI_Model {
 
 		if ($pago->codigo_externo)
 		{
-			$pasarela = $pago->pasarela === 'MERCADO_PAGO' ? $this->mercado_pago : $this->banco_qr;
-			$consulta = $pasarela->consultar($pago->codigo_externo);
-		}
-		elseif ($pago->pasarela === 'MERCADO_PAGO')
-		{
-			$consulta = $this->mercado_pago->buscar($pago->referencia, $pago->creado_en);
+			$consulta = $this->mercado_pago->consultar($pago->codigo_externo);
 		}
 		else
 		{
-			return;
+			$consulta = $this->mercado_pago->buscar($pago->referencia, $pago->creado_en);
 		}
-
 		if ( ! $consulta['exito'])
 		{
 			return;
@@ -379,7 +343,7 @@ class Pago_model extends CI_Model {
 
 	// Aparta los pares y guarda el intento. Devuelve la fila, o una respuesta si no
 	// corresponde: por ejemplo, si ya hay un pago abierto
-	private function _preparar($pedido_id, $metodo, $pasarela, $cuotas = 1)
+	private function _preparar($pedido_id, $metodo, $cuotas = 1)
 	{
 		$abierto = $this->_abierto($pedido_id);
 
@@ -391,12 +355,12 @@ class Pago_model extends CI_Model {
 		$reserva = $this->Reserva_model->reservar($pedido_id);
 
 		return $reserva['exito']
-			? $this->_crear($pedido_id, $metodo, $pasarela, $cuotas)
+			? $this->_crear($pedido_id, $metodo, $cuotas)
 			: $this->_respuesta(FALSE, $reserva['mensaje']);
 	}
 
 	// Guarda el intento. Devuelve la fila, o una respuesta si no corresponde crearlo
-	private function _crear($pedido_id, $metodo, $pasarela, $cuotas)
+	private function _crear($pedido_id, $metodo, $cuotas)
 	{
 		$this->db->trans_begin();
 
@@ -415,7 +379,7 @@ class Pago_model extends CI_Model {
 		}
 
 		// Se revisa otra vez con el pedido bloqueado, por si llegaron varios envíos juntos
-		if ($pasarela === 'MERCADO_PAGO' && ! $this->quedan_intentos($pedido_id))
+		if ( ! $this->quedan_intentos($pedido_id))
 		{
 			$this->Reserva_model->liberar($pedido_id);
 			$this->db->trans_commit();
@@ -426,7 +390,7 @@ class Pago_model extends CI_Model {
 		$guardado = $this->db->insert('pagos', array(
 			'pedido_id'  => $pedido->id,
 			'metodo'     => $metodo,
-			'pasarela'   => $pasarela,
+			'pasarela'   => 'MERCADO_PAGO',
 			'cuotas'     => $cuotas,
 			'referencia' => 'PAG-'.strtoupper(bin2hex(random_bytes(12))),
 			'monto'      => $pedido->total,
@@ -445,16 +409,6 @@ class Pago_model extends CI_Model {
 		}
 
 		return $this->db->where('id', $pago_id)->get('pagos')->row();
-	}
-
-	private function _guardar_qr($pago_id, $datos)
-	{
-		$guardado = $this->db
-			->where('id', $pago_id)
-			->where('estado', 'PENDIENTE')
-			->update('pagos', array('codigo_externo' => $datos['codigo'], 'respuesta' => $datos['imagen']));
-
-		return $guardado && $this->db->affected_rows() === 1;
 	}
 
 	// Termina un intento sin cobro (ANULADO o RECHAZADO) y devuelve los pares, una sola vez.
@@ -513,7 +467,7 @@ class Pago_model extends CI_Model {
 
 	private function _sin_intentos()
 	{
-		return $this->_respuesta(FALSE, 'Llegaste al máximo de intentos para este pedido. Paga con QR.');
+		return $this->_respuesta(FALSE, 'Llegaste al máximo de intentos para este pedido. Haz un pedido nuevo.');
 	}
 
 	private function _respuesta_abierto($pago)

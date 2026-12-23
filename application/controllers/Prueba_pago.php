@@ -69,11 +69,11 @@ class Mercado_pago_falso extends Mercado_pago {
 	}
 
 	// La orden cambia más tarde, por ejemplo tras una revisión
-	public function terminar($estado, $detalle)
+	public function terminar($estado, $detalle, $pagado = NULL)
 	{
 		$this->orden['status'] = $this->orden['transactions']['payments'][0]['status'] = $estado;
 		$this->orden['status_detail'] = $this->orden['transactions']['payments'][0]['status_detail'] = $detalle;
-		$this->orden['total_paid_amount'] = $estado === 'processed' ? $this->orden['total_amount'] : '0.00';
+		$this->orden['total_paid_amount'] = $estado === 'processed' ? ($pagado ?: $this->orden['total_amount']) : '0.00';
 	}
 
 	public function cobros()
@@ -87,7 +87,7 @@ class Mercado_pago_falso extends Mercado_pago {
 	}
 }
 
-// Pruebas del pago con QR. Solo desde la consola: php index.php prueba_pago
+// Pruebas de los pagos. Solo desde la consola: php index.php prueba_pago
 class Prueba_pago extends Prueba_Controller {
 
 	protected function _probar()
@@ -110,11 +110,12 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_tarjeta_doble_clic();
 	}
 
-	// Un clic, o un aviso del banco, de la prueba simultánea
+	// Un clic, o un aviso de la pasarela, de la prueba simultánea
 	public function cliente($accion, $pedido_id, $salida)
 	{
 		$pago = $this->Pago_model->ultimo($pedido_id);
-		$this->_usar_falso($accion === 'rechazo' ? 'rechazado' : 'aprobado');
+		$casos = array('iniciar' => 'enlace', 'rechazo' => 'rechazado');
+		$this->_usar_falso(isset($casos[$accion]) ? $casos[$accion] : 'aprobado');
 		$this->_esperar($salida);
 
 		switch ($accion)
@@ -122,7 +123,7 @@ class Prueba_pago extends Prueba_Controller {
 			case 'confirmar': $resultado = $this->Pago_model->confirmar($pago->id, $this->_aviso($pago)); break;
 			case 'rechazo':
 			case 'tarjeta': $resultado = $this->Pago_model->iniciar_tarjeta($pedido_id, $this->_medio()); break;
-			default: $resultado = $this->Pago_model->iniciar_qr($pedido_id);
+			default: $resultado = $this->_ir_a_pagar($pedido_id);
 		}
 
 		echo $resultado['exito'] ? 'SI' : 'NO';
@@ -131,50 +132,48 @@ class Prueba_pago extends Prueba_Controller {
 	private function _probar_inicio()
 	{
 		$this->_stock(5, 5);
+		$banco = $this->_usar_falso('enlace');
 		$id = $this->_pedido(array(0 => 2));
-		$resultado = $this->Pago_model->iniciar_qr($id);
+		$resultado = $this->_ir_a_pagar($id);
 		$pago = $this->Pago_model->ultimo($id);
 		$pedido = $this->_leer($id);
-		$banco = $this->banco_qr->consultar($pago->codigo_externo)['datos'];
 
 		$this->_ver('Iniciar crea un pago PENDIENTE', $resultado['exito'] && $pago->estado === 'PENDIENTE');
-		$this->_ver('Guarda con qué pasarela se creó', $pago->pasarela === 'SIMULADOR');
+		$this->_ver('Guarda con qué pasarela se creó', $pago->pasarela === 'MERCADO_PAGO');
 		$this->_ver('El importe es el total guardado en el pedido', $pago->monto === '1099.80' && $pago->monto === $pedido->total);
-		$this->_ver('El banco recibió el mismo importe', $banco['monto'] === '1099.80' && $banco['moneda'] === 'PEN');
-		$this->_ver('El QR vence a la misma hora que la reserva', $pago->vence_en === $pedido->reserva_vence_en);
+		$this->_ver('Mercado Pago recibió el mismo importe', $banco->llamadas[0]['cuerpo']['total_amount'] === '1099.80');
+		$this->_ver('El pago vence a la misma hora que la reserva', $pago->vence_en === $pedido->reserva_vence_en);
 		$this->_ver('Los pares quedan apartados', $this->_reservado(0) === 2);
 
-		$this->Pago_model->iniciar_qr($id);
-		$this->_ver('Iniciar otra vez conserva el mismo pago', $this->_cantidad($id) === 1);
+		$this->_ir_a_pagar($id);
+		$this->_ver('Iniciar otra vez conserva el mismo pago', $this->_cantidad($id) === 1 && $banco->cobros() === 1);
 
-		$this->banco_qr->simular_pago($pago->codigo_externo, $pago->monto);
-		$this->_ver('Pagar en el banco no cambia el pedido por sí solo',
+		$banco->terminar('processed', 'accredited');
+		$this->_ver('Pagar en Mercado Pago no cambia el pedido por sí solo',
 			$this->_leer($id)->estado === 'PENDIENTE' && $this->Pago_model->ultimo($id)->estado === 'PENDIENTE');
 	}
 
 	private function _probar_errores()
 	{
+		$banco = $this->_usar_falso('sin respuesta');
 		$this->_stock(0, 5);
 		$id = $this->_pedido(array(0 => 1));
 		$this->_ver('Sin stock avisa y no crea el pago',
-			! $this->Pago_model->iniciar_qr($id)['exito'] && $this->_cantidad($id) === 0);
+			! $this->_ir_a_pagar($id)['exito'] && $this->_cantidad($id) === 0);
 
-		// Con otro modo, el banco simulado responde con un error
 		$id = $this->_pedido(array(1 => 1));
-		$modo = $this->config->item('modo_qr');
-		$this->config->set_item('modo_qr', 'PRUEBAS');
-		$resultado = $this->Pago_model->iniciar_qr($id);
-		$this->config->set_item('modo_qr', $modo);
-		$this->_ver('Si el banco falla, se cierra el intento y se liberan los pares', ! $resultado['exito']
+		$resultado = $this->_ir_a_pagar($id);
+		$banco->caso = 'enlace';
+		$this->_ver('Si Mercado Pago falla, se cierra el intento y se liberan los pares', ! $resultado['exito']
 			&& $this->Pago_model->ultimo($id)->estado === 'ANULADO' && $this->_reservado(1) === 0);
-		$this->_ver('Y después se puede intentar otra vez', $this->Pago_model->iniciar_qr($id)['exito']
+		$this->_ver('Y después se puede intentar otra vez', $this->_ir_a_pagar($id)['exito']
 			&& $this->_cantidad($id) === 2 && $this->_reservado(1) === 1);
 
 		foreach (array('PAGADO', 'EN_REVISION', 'ERROR') as $estado)
 		{
 			$this->db->where('id', $this->Pago_model->ultimo($id)->id)->update('pagos', array('estado' => $estado));
 			$this->_ver('Con un pago '.$estado.' no se inicia otro',
-				! $this->Pago_model->iniciar_qr($id)['exito'] && $this->_cantidad($id) === 2);
+				! $this->_ir_a_pagar($id)['exito'] && $this->_cantidad($id) === 2);
 		}
 	}
 
@@ -182,25 +181,25 @@ class Prueba_pago extends Prueba_Controller {
 	{
 		$this->_stock(5, 0);
 		$id = $this->_pedido(array(0 => 1));
-		$this->Pago_model->iniciar_qr($id);
+		$this->_usar_falso('enlace');
+		$this->_ir_a_pagar($id);
 		$antes = date('Y-m-d H:i:s', time() - 1);
 		$this->_cambiar_hora($id, $antes);
 		$this->db->where('pedido_id', $id)->update('pagos', array('vence_en' => $antes));
 		$this->Reserva_model->liberar_vencidas();
 
-		$this->_ver('Un QR vencido no vuelve a apartar pares',
-			! $this->Pago_model->iniciar_qr($id)['exito'] && $this->_reservado(0) === 0);
+		$this->_ver('Un pago vencido no vuelve a apartar pares',
+			! $this->_ir_a_pagar($id)['exito'] && $this->_reservado(0) === 0);
 	}
 
 	private function _probar_doble_clic()
 	{
 		$this->_stock(5, 0);
 		$id = $this->_pedido(array(0 => 1));
-		$antes = $this->db->count_all('simulador_pasarela');
 		$exitos = $this->_lanzar('iniciar', array_fill(0, self::CLIENTES, $id));
 
-		$this->_ver('Seis clics a la vez crean un solo pago y un solo QR', $exitos === self::CLIENTES
-			&& $this->_cantidad($id) === 1 && $this->db->count_all('simulador_pasarela') === $antes + 1);
+		$this->_ver('Seis clics a la vez crean un solo pago', $exitos === self::CLIENTES
+			&& $this->_cantidad($id) === 1 && $this->Pago_model->ultimo($id)->codigo_externo !== NULL);
 		$this->_ver('Y apartan un solo par', $this->_reservado(0) === 1);
 	}
 
@@ -213,7 +212,7 @@ class Prueba_pago extends Prueba_Controller {
 
 		$this->_ver('Confirmar deja el pago y el pedido en PAGADO',
 			$resultado['exito'] && $this->_estados($pago) === 'PAGADO PAGADO');
-		$this->_ver('Guarda la transacción y la fecha del banco',
+		$this->_ver('Guarda la transacción y la fecha de la pasarela',
 			$pagado->transaccion === 'TRX-PRUEBA' && $pagado->pagado_en === '2026-01-02 03:04:05');
 		$this->_ver('Descuenta los pares apartados', $this->_talla(0)->stock === '3' && $this->_reservado(0) === 0);
 
@@ -238,7 +237,7 @@ class Prueba_pago extends Prueba_Controller {
 		$this->Pago_model->confirmar($pago->id, $this->_aviso($pago));
 		$this->_ver('Un pago en ERROR no se confirma después', $this->_estados($pago) === 'ERROR PENDIENTE');
 
-		foreach (array('otro código' => array('codigo' => 'SIM-OTRO'), 'estado PENDIENTE' => array('estado' => 'PENDIENTE'))
+		foreach (array('otro código' => array('codigo' => 'ORDTST-OTRO'), 'estado PENDIENTE' => array('estado' => 'PENDIENTE'))
 			as $caso => $cambio)
 		{
 			$pago = $this->_iniciado(array(1 => 1));
@@ -281,24 +280,21 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_stock(5, 0);
 		$pago = $this->_iniciado(array(0 => 1));
 		$this->Pago_model->actualizar($pago->pedido_id);
-		$this->_ver('Consultar un QR sin pagar no cambia nada', $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$this->_ver('Consultar un pago sin pagar no cambia nada', $this->_estados($pago) === 'PENDIENTE PENDIENTE');
 
-		$this->banco_qr->simular_pago($pago->codigo_externo, $pago->monto);
-
-		// Con otro modo, el banco no responde
-		$modo = $this->config->item('modo_qr');
-		$this->config->set_item('modo_qr', 'PRUEBAS');
+		$this->mercado_pago->terminar('processed', 'accredited');
+		$this->mercado_pago->caso = 'sin respuesta';
 		$this->Pago_model->actualizar($pago->pedido_id);
-		$this->config->set_item('modo_qr', $modo);
-		$this->_ver('Si el banco no responde, no se marca como pagado', $this->_estados($pago) === 'PENDIENTE PENDIENTE');
+		$this->mercado_pago->caso = 'enlace';
+		$this->_ver('Si Mercado Pago no responde, no se marca como pagado', $this->_estados($pago) === 'PENDIENTE PENDIENTE');
 
 		$this->Pago_model->actualizar($pago->pedido_id);
-		$this->_ver('Consultar un QR pagado lo confirma', $this->_estados($pago) === 'PAGADO PAGADO');
+		$this->_ver('Consultar un pago hecho lo confirma', $this->_estados($pago) === 'PAGADO PAGADO');
 
 		$pago = $this->_iniciado(array(0 => 1));
-		$this->banco_qr->simular_pago($pago->codigo_externo, '1.00');
+		$this->mercado_pago->terminar('processed', 'accredited', '1.00');
 		$this->Pago_model->actualizar($pago->pedido_id);
-		$this->_ver('Consultar un QR pagado con S/ 1.00 lo deja en ERROR', $this->_estados($pago) === 'ERROR PENDIENTE');
+		$this->_ver('Consultar un pago de S/ 1.00 lo deja en ERROR', $this->_estados($pago) === 'ERROR PENDIENTE');
 	}
 
 	private function _probar_confirmar_a_la_vez()
@@ -418,8 +414,8 @@ class Prueba_pago extends Prueba_Controller {
 		$banco->caso = 'aprobado';
 		$resultado = $this->Pago_model->iniciar_tarjeta($id, $this->_medio());
 		$this->_ver('El sexto intento no se envía ni aparta pares', ! $resultado['exito'] && $banco->cobros() === 5
-			&& $this->_reservado(0) === 0 && strpos($resultado['mensaje'], 'QR') !== FALSE);
-		$this->_ver('Pero todavía se puede pagar con QR', $this->Pago_model->iniciar_qr($id)['exito']);
+			&& $this->_reservado(0) === 0 && strpos($resultado['mensaje'], 'pedido nuevo') !== FALSE);
+		$this->_ver('Tampoco permite ir a Mercado Pago', ! $this->_ir_a_pagar($id)['exito'] && $banco->cobros() === 5);
 		$this->_ver('El límite no afecta a otro pedido',
 			$this->Pago_model->iniciar_tarjeta($this->_pedido(array(0 => 1)), $this->_medio())['exito']);
 
@@ -470,7 +466,9 @@ class Prueba_pago extends Prueba_Controller {
 		$cancelado = $pago && $this->Pago_model->cancelar($pago->pedido_id)['exito'];
 		$this->_ver('Elegir otra forma de pago cancela la orden y libera los pares', $cancelado
 			&& $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
-		$this->_ver('Y permite pagar con QR', $pago && $this->Pago_model->iniciar_qr($pago->pedido_id)['exito']);
+		$banco->caso = 'aprobado';
+		$this->_ver('Y permite pagar con tarjeta', $pago && $this->Pago_model->iniciar_tarjeta($pago->pedido_id, $this->_medio())['exito']);
+		$this->_stock(9, 0);
 
 		list($banco, $resultado, $pago) = $this->_con_enlace();
 		$pago && $banco->terminar('processed', 'accredited');
@@ -611,8 +609,13 @@ class Prueba_pago extends Prueba_Controller {
 	{
 		$banco = $this->_usar_falso($caso, $cambios);
 		$id = $this->_pedido(array(0 => 1));
-		$resultado = $this->Pago_model->iniciar_mercado_pago($id, 'http://localhost/volver');
+		$resultado = $this->_ir_a_pagar($id);
 		return array($banco, $resultado, $this->Pago_model->ultimo($id));
+	}
+
+	private function _ir_a_pagar($pedido_id)
+	{
+		return $this->Pago_model->iniciar_mercado_pago($pedido_id, 'http://localhost/volver');
 	}
 
 	// Reemplaza Mercado Pago por la versión de mentira
@@ -640,15 +643,16 @@ class Prueba_pago extends Prueba_Controller {
 		return array($resultado, $this->Pago_model->ultimo($id));
 	}
 
-	// Pedido con su QR ya creado. Devuelve el pago
+	// Pedido con su pago ya iniciado en Mercado Pago. Devuelve el pago
 	private function _iniciado($cantidades)
 	{
+		$this->_usar_falso('enlace');
 		$id = $this->_pedido($cantidades);
-		$this->Pago_model->iniciar_qr($id);
+		$this->_ir_a_pagar($id);
 		return $this->Pago_model->ultimo($id);
 	}
 
-	// Lo que responde el banco cuando el pago está completo
+	// Lo que responde la pasarela cuando el pago está completo
 	private function _aviso($pago, $cambios = array())
 	{
 		return array_merge(array('codigo' => $pago->codigo_externo, 'estado' => 'PAGADO', 'monto' => $pago->monto,

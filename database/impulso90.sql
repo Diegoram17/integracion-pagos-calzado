@@ -114,8 +114,8 @@ CREATE TABLE detalle_pedido (
 CREATE TABLE pagos (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   pedido_id INT UNSIGNED NOT NULL,
-  metodo ENUM('QR','TARJETA','YAPE','MERCADO_PAGO') NOT NULL,
-  pasarela ENUM('SIMULADOR','MERCADO_PAGO') NOT NULL DEFAULT 'SIMULADOR', -- quién cobró
+  metodo ENUM('QR','TARJETA','YAPE','MERCADO_PAGO') NOT NULL, -- QR: solo pagos antiguos
+  pasarela ENUM('SIMULADOR','MERCADO_PAGO') NOT NULL DEFAULT 'SIMULADOR', -- quién cobró; SIMULADOR: solo pagos antiguos
   cuotas TINYINT UNSIGNED NOT NULL DEFAULT 1,
   referencia VARCHAR(64) NOT NULL, -- código que crea la tienda
   codigo_externo VARCHAR(100) NULL, -- código que da la pasarela
@@ -157,20 +157,6 @@ CREATE TABLE intentos_pedido (
   PRIMARY KEY (id),
   KEY ix_intentos_huella (huella, creado_en),
   KEY ix_intentos_creado (creado_en)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Imita a una pasarela. Sin llaves foráneas: una real sería externa
-CREATE TABLE simulador_pasarela (
-  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  metodo ENUM('QR','TARJETA') NOT NULL,
-  codigo VARCHAR(100) NOT NULL,
-  monto DECIMAL(10,2) NOT NULL,
-  moneda CHAR(3) NOT NULL DEFAULT 'PEN',
-  estado ENUM('PENDIENTE','PAGADO','RECHAZADO','EN_REVISION','ANULADO') NOT NULL DEFAULT 'PENDIENTE',
-  transaccion VARCHAR(100) NULL,
-  pagado_en DATETIME NULL,
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_simulador_codigo (codigo)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Datos iniciales

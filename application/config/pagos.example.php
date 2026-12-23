@@ -6,10 +6,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 // este archivo se sube a GitHub; pagos.php no.
 // En internet no se edita: los datos llegan en variables de entorno.
 
-// Forma de cobro. QR: solo SIMULADOR.
-// Tarjeta: PRUEBAS usa Mercado Pago con las claves de abajo; con otro valor queda apagada.
-$config['modo_qr'] = getenv('MODO_QR') ?: 'SIMULADOR';
-$config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'SIMULADOR';
+// Tarjeta, Yape y Mercado Pago. PRUEBAS usa las claves de abajo; con otro valor
+// quedan apagados y la tienda no puede cobrar.
+$config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'APAGADO';
 
 // Minutos que se reservan los pares al iniciar el pago
 $config['minutos_reserva'] = 5;
