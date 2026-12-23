@@ -127,16 +127,12 @@ class Pedido extends MY_Controller {
 		}
 		else
 		{
-			$this->output->set_status_header(422);
-			$this->_ver_pedido($pedido, 'Elige una forma de pago disponible.');
-			return;
+			$resultado = array('exito' => FALSE, 'mensaje' => 'Elige una forma de pago disponible.');
 		}
 
 		if ( ! $resultado['exito'])
 		{
-			$this->output->set_status_header(409);
-			$this->_ver_pedido($this->Pedido_model->obtener_por_token($pedido->token), $resultado['mensaje']);
-			return;
+			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
 		}
 
 		// 303: recargar la página no vuelve a iniciar el pago.
@@ -152,10 +148,7 @@ class Pedido extends MY_Controller {
 
 		if ( ! $resultado['exito'])
 		{
-			$this->output->set_status_header(409);
-			$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
-			$this->_ver_pedido($pedido, $pedido->estado === 'PAGADO' ? '' : $resultado['mensaje']);
-			return;
+			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
 		}
 
 		redirect('pedido/ver/'.$pedido->token, 'location', 303);
@@ -183,9 +176,7 @@ class Pedido extends MY_Controller {
 
 		if ( ! $resultado['exito'])
 		{
-			$this->output->set_status_header(409);
-			$this->_ver_pedido($pedido, $resultado['mensaje']);
-			return;
+			$this->_volver_con_aviso($pedido, $resultado['mensaje']);
 		}
 
 		redirect('pedido/ver/'.$pedido->token, 'location', 303);
@@ -218,8 +209,23 @@ class Pedido extends MY_Controller {
 		return $this->config->item('modo_qr') === 'SIMULADOR';
 	}
 
-	private function _ver_pedido($pedido, $aviso = '')
+	// Muestra el aviso en la página del pedido. Se redirige para que recargar
+	// no envíe el pago otra vez. La cookie dura lo justo y se borra al leerla
+	private function _volver_con_aviso($pedido, $aviso)
 	{
+		$this->input->set_cookie('aviso_pago', $aviso, 60);
+		redirect('pedido/ver/'.$pedido->token, 'location', 303);
+	}
+
+	private function _ver_pedido($pedido)
+	{
+		$aviso = (string) $this->input->cookie('aviso_pago');
+
+		if ($aviso !== '')
+		{
+			$this->input->set_cookie('aviso_pago', '', '');
+		}
+
 		// Primero el pago: si ya se pagó, sus pares no deben volver a la venta.
 		// Así también se confirma sin JavaScript o si el cliente vuelve después
 		$this->Pago_model->actualizar($pedido->id);
@@ -227,6 +233,12 @@ class Pedido extends MY_Controller {
 		$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
 		$pago = $this->Pago_model->ultimo($pedido->id);
 		$banco = NULL;
+
+		// Un aviso viejo no debe contradecir un pago confirmado
+		if ($pedido->estado === 'PAGADO')
+		{
+			$aviso = '';
+		}
 
 		// Lo que sabe el banco simulado, solo para el panel de práctica
 		if ($pago && $pago->metodo === 'QR' && $pago->codigo_externo && $this->_en_simulador())
