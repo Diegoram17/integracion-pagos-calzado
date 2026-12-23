@@ -40,7 +40,7 @@ class Pago_model extends CI_Model {
 			return $this->_respuesta(FALSE, $reserva['mensaje']);
 		}
 
-		$pago = $this->_crear($pedido_id, 'QR');
+		$pago = $this->_crear($pedido_id, 'QR', 'SIMULADOR');
 
 		if (is_array($pago))
 		{
@@ -179,7 +179,7 @@ class Pago_model extends CI_Model {
 	}
 
 	// Guarda el intento. Devuelve la fila, o una respuesta si no corresponde crearlo
-	private function _crear($pedido_id, $metodo)
+	private function _crear($pedido_id, $metodo, $pasarela)
 	{
 		$this->db->trans_begin();
 
@@ -201,6 +201,7 @@ class Pago_model extends CI_Model {
 		$guardado = $this->db->insert('pagos', array(
 			'pedido_id'  => $pedido->id,
 			'metodo'     => $metodo,
+			'pasarela'   => $pasarela,
 			'referencia' => 'PAG-'.strtoupper(bin2hex(random_bytes(12))),
 			'monto'      => $pedido->total,
 			'moneda'     => $pedido->moneda,

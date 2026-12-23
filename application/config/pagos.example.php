@@ -12,3 +12,8 @@ $config['modo_tarjeta'] = getenv('MODO_TARJETA') ?: 'SIMULADOR';
 
 // Minutos que se reservan los pares al iniciar el pago
 $config['minutos_reserva'] = 5;
+
+// Mercado Pago: claves de PRUEBA (Tus integraciones > la aplicacion > Credenciales > Prueba).
+// La Public Key puede verse en el navegador. El Access Token es secreto: solo lo usa el servidor
+$config['mp_public_key'] = getenv('MP_PUBLIC_KEY') ?: '';
+$config['mp_access_token'] = getenv('MP_ACCESS_TOKEN') ?: '';

@@ -114,7 +114,8 @@ CREATE TABLE detalle_pedido (
 CREATE TABLE pagos (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   pedido_id INT UNSIGNED NOT NULL,
-  metodo ENUM('QR','TARJETA') NOT NULL,
+  metodo ENUM('QR','TARJETA','YAPE') NOT NULL,
+  pasarela ENUM('SIMULADOR','MERCADO_PAGO') NOT NULL DEFAULT 'SIMULADOR', -- quién cobró
   referencia VARCHAR(64) NOT NULL, -- código que crea la tienda
   codigo_externo VARCHAR(100) NULL, -- código que da la pasarela
   transaccion VARCHAR(100) NULL,

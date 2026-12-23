@@ -42,6 +42,7 @@ class Prueba_pago extends Prueba_Controller {
 		$banco = $this->banco_qr->consultar($pago->codigo_externo)['datos'];
 
 		$this->_ver('Iniciar crea un pago PENDIENTE', $resultado['exito'] && $pago->estado === 'PENDIENTE');
+		$this->_ver('Guarda con qué pasarela se creó', $pago->pasarela === 'SIMULADOR');
 		$this->_ver('El importe es el total guardado en el pedido', $pago->monto === '1099.80' && $pago->monto === $pedido->total);
 		$this->_ver('El banco recibió el mismo importe', $banco['monto'] === '1099.80' && $banco['moneda'] === 'PEN');
 		$this->_ver('El QR vence a la misma hora que la reserva', $pago->vence_en === $pedido->reserva_vence_en);
