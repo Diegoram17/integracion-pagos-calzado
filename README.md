@@ -78,6 +78,10 @@ Con la opción **Mercado Pago**, el cliente paga en la página de la pasarela y
 luego vuelve. La tienda no confía en la dirección de regreso: le pregunta a
 Mercado Pago si el pago se hizo.
 
+Si el cliente paga y cierra la página, Mercado Pago avisa directamente a la tienda
+(webhook). La tienda comprueba la firma del aviso y consulta la orden: nunca toma
+del aviso el estado ni el importe.
+
 Un pedido puede tener varios intentos de pago, y cada uno se guarda por
 separado. Una sola función, `confirmar()`, puede marcar un pago como `PAGADO`.
 
@@ -112,6 +116,8 @@ en variables de entorno.
 | El cliente cierra la página sin pagar | La reserva vence y se libera sola con la siguiente visita |
 | Un doble clic en Pagar | El pedido se bloquea un instante y la segunda solicitud recibe el mismo pago |
 | Alguien cambia el precio en el navegador | Solo se reciben talla y cantidad; el total sale de la base |
+| El cliente paga y cierra la página | Mercado Pago avisa a la tienda, que comprueba la firma y consulta la orden |
+| El mismo aviso llega varias veces | Una clave única lo registra una sola vez, y un pago confirmado no se vuelve a procesar |
 | Se corta la conexión después de cobrar | El pago queda PENDIENTE y se busca en Mercado Pago por su referencia; no se cobra otra vez |
 | Llega un pago cuando la reserva ya venció | Vuelve a tomar los pares si hay stock; si no, queda en revisión |
 | Usan la tienda para probar tarjetas robadas | Cada pedido admite cinco rechazos |
@@ -124,6 +130,7 @@ en variables de entorno.
 - Los formularios usan protección CSRF y los textos se escapan al mostrarlos.
 - Los datos de la tarjeta se escriben en campos de Mercado Pago y no pasan por el
   servidor de la tienda. El celular y el código de Yape tampoco.
+- Los avisos de pago llevan una firma HMAC-SHA256. Es la única dirección sin CSRF.
 - Un pago se confirma solo si coinciden la orden, el importe y la moneda.
 - Un límite de pedidos por conexión evita que un programa llene la base.
 - Las claves van en archivos que Git ignora o en variables de entorno.
@@ -163,7 +170,10 @@ La revisión completa y los pasos de respaldo están en
    | `mp_public_key` | Public Key de prueba |
    | `mp_access_token` | Access Token de prueba |
 
-   Sin ellas la tienda funciona, pero avisa que los pagos no están disponibles.
+   `mp_firma_secreta` puede quedar vacía: Mercado Pago no puede avisar a una tienda
+   local, y el pago se confirma al volver al pedido.
+
+   Sin las claves la tienda funciona, pero avisa que los pagos no están disponibles.
 
 5. Abre http://localhost/integracion-pagos-calzado/index.php
 
@@ -200,8 +210,13 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
    | `MODO_TARJETA` | `PRUEBAS` |
    | `MP_PUBLIC_KEY` | Public Key de prueba |
    | `MP_ACCESS_TOKEN` | Access Token de prueba |
+   | `MP_FIRMA_SECRETA` | Clave secreta de los avisos, del paso 5 |
 
 4. Despliega. Después, cada cambio en `main` actualiza la tienda.
+
+5. En Mercado Pago, abre la aplicación y entra a **Webhooks**. En modo de prueba,
+   escribe `https://TU-DOMINIO/index.php/aviso/mercado_pago`, elige el evento
+   **Order (Mercado Pago)** y guarda. Copia la clave secreta en `MP_FIRMA_SECRETA`.
 
 Una base creada antes de estos cambios necesita los archivos de
 `database/cambios`, en este orden y con el usuario `root`:
@@ -237,7 +252,7 @@ C:\xampp\php\php.exe index.php prueba_mercado_pago
 | Prueba | Qué revisa |
 |---|---|
 | `prueba_reserva` | Totales, vencimiento y seis clientes a la vez por el último par |
-| `prueba_pago` | Cobros, rechazos, importes distintos, avisos repetidos y seis clics a la vez, sin internet |
+| `prueba_pago` | Cobros, rechazos, importes distintos, avisos falsos o repetidos y seis clics a la vez, sin internet |
 | `prueba_mercado_pago` | Cobros reales en el modo de prueba; necesita internet y las claves |
 
 Usan un producto oculto y borran sus datos al terminar. GitHub Actions
@@ -248,9 +263,9 @@ publica.
 
 | Carpeta | Contenido |
 |---|---|
-| `application/controllers` | Tienda, carro, pedido y pruebas de consola |
+| `application/controllers` | Tienda, carro, pedido, avisos de pago y pruebas de consola |
 | `application/models` | Productos, pedidos, reservas y pagos |
-| `application/libraries` | Carro, interfaz `Pasarela` y Mercado Pago |
+| `application/libraries` | Carro, interfaz `Pasarela`, Mercado Pago y firma de los avisos |
 | `application/views` | Páginas |
 | `assets` | Estilos, JavaScript y fotos |
 | `database` | Tablas y datos iniciales |

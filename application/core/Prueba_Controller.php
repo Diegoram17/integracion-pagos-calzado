@@ -96,6 +96,7 @@ abstract class Prueba_Controller extends CI_Controller {
 
 	protected function _borrar_datos()
 	{
+		$this->db->like('evento_id', 'PRUEBA-', 'after')->delete('eventos_pago');
 		$pedidos = $this->db->select('pedido_id')->where('marca', $this->marca)->get('detalle_pedido')->result();
 
 		foreach (array_unique(array_column($pedidos, 'pedido_id')) as $id)

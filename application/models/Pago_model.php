@@ -213,6 +213,53 @@ class Pago_model extends CI_Model {
 		}
 	}
 
+	// Aviso de Mercado Pago, con la firma ya comprobada. Solo dice qué orden cambió:
+	// el estado y el importe se consultan. FALSE pide que lo envíen de nuevo
+	public function recibir_aviso($evento_id, $orden, $accion)
+	{
+		// La clave única de la tabla guarda una sola vez cada aviso, aunque lleguen copias juntas
+		$this->db->query('INSERT IGNORE INTO eventos_pago (pasarela, evento_id, contenido, recibido_en) VALUES (?, ?, ?, ?)',
+			array('MERCADO_PAGO', $evento_id, json_encode(array('accion' => $accion, 'orden' => $orden)), date('Y-m-d H:i:s')));
+
+		$aviso = array('pasarela' => 'MERCADO_PAGO', 'evento_id' => $evento_id);
+		$evento = $this->db->where($aviso)->get('eventos_pago')->row();
+
+		if ( ! $evento OR $evento->procesado_en)
+		{
+			return (bool) $evento;
+		}
+
+		// En minúsculas, Mercado Pago no encuentra la orden
+		$consulta = $this->mercado_pago->consultar(strtoupper($orden));
+
+		if ( ! $consulta['exito'] && ! $consulta['datos']['no_existe'])
+		{
+			return FALSE;
+		}
+
+		// Por la referencia, porque el aviso puede llegar antes de guardar el número de la orden
+		$pago = $consulta['exito']
+			? $this->db->where(array('pasarela' => 'MERCADO_PAGO', 'referencia' => $consulta['datos']['referencia']))->get('pagos')->row()
+			: NULL;
+
+		if ($pago)
+		{
+			$this->_aplicar($pago, $consulta['datos']);
+
+			// Cobrado, pero no se pudo guardar: hace falta otro aviso
+			$sin_guardar = $consulta['datos']['estado'] === 'PAGADO' && $this->db->where('id', $pago->id)
+				->where_not_in('estado', array('PAGADO', 'EN_REVISION', 'ERROR'))->count_all_results('pagos') > 0;
+
+			if ($sin_guardar)
+			{
+				return FALSE;
+			}
+		}
+
+		return $this->db->where('id', $evento->id)->update('eventos_pago', array(
+			'pago_id' => $pago ? $pago->id : NULL, 'procesado_en' => date('Y-m-d H:i:s')));
+	}
+
 	// Guarda lo que respondió la pasarela: confirma, rechaza o deja pendiente
 	private function _aplicar($pago, $datos)
 	{

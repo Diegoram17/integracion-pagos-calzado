@@ -17,3 +17,7 @@ $config['minutos_reserva'] = 5;
 // La Public Key puede verse en el navegador. El Access Token es secreto: solo lo usa el servidor
 $config['mp_public_key'] = getenv('MP_PUBLIC_KEY') ?: '';
 $config['mp_access_token'] = getenv('MP_ACCESS_TOKEN') ?: '';
+
+// Clave secreta de los avisos de pago (Tus integraciones > la aplicacion > Webhooks).
+// Sin ella no se acepta ningun aviso; el pago se confirma al abrir el pedido
+$config['mp_firma_secreta'] = getenv('MP_FIRMA_SECRETA') ?: '';

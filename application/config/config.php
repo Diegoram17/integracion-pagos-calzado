@@ -466,7 +466,8 @@ $config['csrf_token_name'] = 'csrf_test_name';
 $config['csrf_cookie_name'] = 'csrf_cookie_name';
 $config['csrf_expire'] = 7200;
 $config['csrf_regenerate'] = FALSE;
-$config['csrf_exclude_uris'] = array();
+// Los avisos de Mercado Pago llegan sin CSRF: se comprueba su firma (Aviso.php)
+$config['csrf_exclude_uris'] = array('aviso/mercado_pago');
 
 /*
 |--------------------------------------------------------------------------
