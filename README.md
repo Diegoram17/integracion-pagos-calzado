@@ -106,6 +106,19 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
 
 4. Despliega. Después, cada cambio en `main` actualiza la tienda.
 
+## Pruebas
+
+Con MySQL encendido, desde la carpeta del proyecto:
+
+```
+C:\xampp\php\php.exe index.php prueba_reserva
+C:\xampp\php\php.exe index.php prueba_qr
+```
+
+La primera revisa los totales y la reserva de stock, con seis clientes que
+intentan llevarse el último par a la vez. GitHub Actions ejecuta ambas en cada
+pull request.
+
 ## Decisiones principales
 
 - **El servidor decide el precio y el total.** El navegador solo envía la talla y
@@ -114,6 +127,8 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
   stock siempre se leen de la base.
 - **Los importes se calculan en céntimos enteros**, para evitar errores con
   decimales. Los precios incluyen IGV de 18 %.
+- **Los pares se apartan con un `UPDATE` condicional** dentro de una transacción:
+  MySQL comprueba y aparta a la vez, así el stock nunca queda negativo.
 - **Cada pedido se abre con un token secreto**, no con su número.
 - **Los formularios usan protección CSRF** y los textos se escapan al mostrarlos.
 - **No se piden ni guardan datos de tarjeta.**
