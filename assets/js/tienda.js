@@ -162,3 +162,39 @@
 		if (evento.target === panel || evento.target.closest('[data-cerrar]')) panel.close();
 	});
 })();
+
+// Paso Pago: evita el doble envío y muestra el tiempo que queda.
+// El servidor decide el vencimiento; aquí solo se cuenta
+(function () {
+	var formulario = document.getElementById('form-pago');
+	var reloj = document.getElementById('tiempo-qr');
+
+	if (formulario) {
+		formulario.addEventListener('submit', function () {
+			document.querySelector('button[form="form-pago"]').disabled = true;
+		});
+
+		// Al volver con el botón Atrás, el navegador puede conservar el botón apagado
+		window.addEventListener('pageshow', function () {
+			document.querySelector('button[form="form-pago"]').disabled = false;
+		});
+	}
+
+	if (!reloj) return;
+
+	var final = Date.now() + Number(reloj.dataset.segundos) * 1000;
+
+	function contar() {
+		var quedan = Math.max(0, Math.ceil((final - Date.now()) / 1000));
+		reloj.textContent = Math.floor(quedan / 60) + ':' + String(quedan % 60).padStart(2, '0');
+
+		if (quedan === 0) {
+			clearInterval(repetir);
+			// Un segundo más, para que el servidor ya lo considere vencido
+			setTimeout(function () { window.location.reload(); }, 1000);
+		}
+	}
+
+	var repetir = setInterval(contar, 1000);
+	contar();
+})();

@@ -38,6 +38,10 @@ jobs:
       - name: Totales y reserva de stock
         run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_reserva
 
+      - name: Pago con QR
+        if: always()
+        run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_pago
+
       - name: Simulador del QR
         if: always()
         run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_qr
