@@ -17,7 +17,7 @@ RUN sed -i 's/Listen 80/Listen ${PORT}/' /etc/apache2/ports.conf \
 # porque su dirección lleva el token secreto
 RUN a2enmod -q headers \
     && sed -i 's/access.log combined/access.log combined env=!privado/' /etc/apache2/sites-available/000-default.conf \
-    && echo 'SetEnvIfNoCase Request_URI "/pedido/ver" privado' > /etc/apache2/conf-enabled/privado.conf
+    && echo 'SetEnvIfNoCase Request_URI "/pedido/(ver|estado)" privado' > /etc/apache2/conf-enabled/privado.conf
 
 COPY . /var/www/html/
 
