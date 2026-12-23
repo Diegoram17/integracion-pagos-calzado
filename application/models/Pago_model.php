@@ -11,6 +11,9 @@ class Pago_model extends CI_Model {
 	// Rechazos por pedido. Evita que usen la tienda para probar tarjetas robadas
 	const RECHAZOS_MAXIMOS = 5;
 
+	// Límite más alto de Yape por pago. Cada cliente puede tener uno menor
+	const LIMITE_YAPE = 2000;
+
 	const VENCIDO = 'El tiempo para pagar terminó. No se hizo ningún cobro; elige de nuevo cómo pagar.';
 
 	public function __construct()
@@ -78,13 +81,25 @@ class Pago_model extends CI_Model {
 			return $this->_respuesta(FALSE, 'Revisa los datos de la tarjeta e intenta de nuevo.');
 		}
 
+		return $this->_cobrar($pedido_id, 'TARJETA', $medio);
+	}
+
+	// Cobro con un token de Mercado Pago, sea de tarjeta o de Yape
+	private function _cobrar($pedido_id, $metodo, $medio)
+	{
 		if ( ! $this->quedan_intentos($pedido_id))
 		{
 			return $this->_sin_intentos();
 		}
 
-		$pedido = $this->db->select('correo')->where('id', (int) $pedido_id)->get('pedidos')->row();
-		$pago = $pedido ? $this->_preparar($pedido_id, 'TARJETA', 'MERCADO_PAGO', (int) $medio['cuotas']) : $this->_respuesta(FALSE, 'El pedido no existe.');
+		$pedido = $this->db->select('correo, total')->where('id', (int) $pedido_id)->get('pedidos')->row();
+
+		if ($pedido && $metodo === 'YAPE' && $pedido->total > self::LIMITE_YAPE)
+		{
+			return $this->_respuesta(FALSE, 'Yape permite pagar hasta S/ '.self::LIMITE_YAPE.'. Elige otra forma de pago.');
+		}
+
+		$pago = $pedido ? $this->_preparar($pedido_id, $metodo, 'MERCADO_PAGO', (int) $medio['cuotas']) : $this->_respuesta(FALSE, 'El pedido no existe.');
 
 		if (is_array($pago))
 		{
@@ -111,7 +126,21 @@ class Pago_model extends CI_Model {
 
 		$this->_cerrar($pago, 'ANULADO', $cobro['mensaje']);
 
-		return $this->_respuesta(FALSE, 'No se pudo hacer el cobro con tarjeta. Intenta de nuevo en unos minutos.');
+		return $this->_respuesta(FALSE, 'No se pudo hacer el cobro. Intenta de nuevo en unos minutos.');
+	}
+
+	// Cobra con Yape. El celular y el código van del navegador a Mercado Pago;
+	// aquí solo llega el token
+	public function iniciar_yape($pedido_id, $token)
+	{
+		$medio = array('token' => $token, 'marca' => 'yape', 'tipo' => 'debit_card', 'cuotas' => '1');
+
+		if ( ! $this->_medio_valido($medio))
+		{
+			return $this->_respuesta(FALSE, 'Revisa tu celular y el código de Yape e intenta de nuevo.');
+		}
+
+		return $this->_cobrar($pedido_id, 'YAPE', $medio);
 	}
 
 	// Aparta los pares y crea una orden para pagar en la página de Mercado Pago.
@@ -484,7 +513,7 @@ class Pago_model extends CI_Model {
 
 	private function _sin_intentos()
 	{
-		return $this->_respuesta(FALSE, 'Llegaste al máximo de intentos con tarjeta para este pedido. Paga con QR.');
+		return $this->_respuesta(FALSE, 'Llegaste al máximo de intentos para este pedido. Paga con QR.');
 	}
 
 	private function _respuesta_abierto($pago)

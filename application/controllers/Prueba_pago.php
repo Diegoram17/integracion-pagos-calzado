@@ -37,7 +37,8 @@ class Mercado_pago_falso extends Mercado_pago {
 					'id' => 'ORDTST'.strtoupper(bin2hex(random_bytes(8))), 'external_reference' => $cuerpo['external_reference'],
 					'total_amount' => $cuerpo['total_amount'], 'total_paid_amount' => $estado === 'processed' ? $cuerpo['total_amount'] : '0.00',
 					'currency' => 'PEN', 'status' => $estado, 'status_detail' => $detalle, 'last_updated_date' => '2026-12-23T13:57:55.145Z',
-					'transactions' => array('payments' => array(array('id' => 'PAYPRUEBA', 'status' => $estado, 'status_detail' => $detalle)))
+					'transactions' => array('payments' => array(array('id' => 'PAYPRUEBA', 'status' => $estado, 'status_detail' => $detalle,
+						'payment_method' => isset($cuerpo['transactions']) ? $cuerpo['transactions']['payments'][0]['payment_method'] : array())))
 				), $this->cambios);
 
 				if ($this->caso === 'enlace')
@@ -104,6 +105,7 @@ class Prueba_pago extends Prueba_Controller {
 		$this->_probar_cuotas();
 		$this->_probar_limite();
 		$this->_probar_mercado_pago();
+		$this->_probar_yape();
 		$this->_probar_tarjeta_sin_respuesta();
 		$this->_probar_tarjeta_doble_clic();
 	}
@@ -496,6 +498,64 @@ class Prueba_pago extends Prueba_Controller {
 			$this->_ver($caso === 'enlace' ? 'Un enlace a otro sitio no se usa' : 'Si no crea la orden, se anula y libera',
 				! $resultado['exito'] && $pago && $this->_estados($pago) === 'ANULADO PENDIENTE' && $this->_reservado(0) === 0);
 		}
+	}
+
+	private function _probar_yape()
+	{
+		$token = $this->_medio()['token'];
+
+		$this->_stock(9, 0);
+		$banco = $this->_usar_falso('aprobado');
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_yape($id, $token);
+		$pago = $this->Pago_model->ultimo($id);
+		$envio = $banco->llamadas ? $banco->llamadas[0]['cuerpo']['transactions']['payments'][0]['payment_method'] : NULL;
+		$this->_ver('Yape aprobado: pago y pedido PAGADO, y descuenta', $resultado['exito'] && $pago
+			&& $this->_estados($pago) === 'PAGADO PAGADO' && $this->_talla(0)->stock === '8');
+		$this->_ver('Se guarda como YAPE de MERCADO_PAGO y se envía como Yape', $pago && $pago->metodo === 'YAPE'
+			&& $pago->pasarela === 'MERCADO_PAGO' && $envio['id'] === 'yape' && $envio['type'] === 'debit_card' && $envio['installments'] === 1);
+
+		$banco = $this->_usar_falso('rechazado');
+		$id = $this->_pedido(array(0 => 1));
+		$resultado = $this->Pago_model->iniciar_yape($id, $token);
+		$pago = $this->Pago_model->ultimo($id);
+		$this->_ver('Yape rechazado: libera los pares y no habla de tarjeta', ! $resultado['exito'] && $pago
+			&& $this->_estados($pago) === 'RECHAZADO PENDIENTE' && $this->_reservado(0) === 0
+			&& strpos($resultado['mensaje'], 'Yape') !== FALSE && stripos($resultado['mensaje'], 'tarjeta') === FALSE);
+
+		for ($i = 0; $i < 4; $i++)
+		{
+			$this->Pago_model->iniciar_yape($id, $token);
+		}
+
+		$banco->caso = 'aprobado';
+		$this->_ver('Los rechazos de Yape y tarjeta comparten el límite', $banco->cobros() === 5
+			&& ! $this->Pago_model->iniciar_tarjeta($id, $this->_medio())['exito'] && $banco->cobros() === 5);
+
+		$banco = $this->_usar_falso('aprobado');
+		$id = $this->_pedido(array(0 => 1), array('2000.00'));
+		$this->_ver('Con S/ 2000.00 se puede usar Yape', $this->Pago_model->iniciar_yape($id, $token)['exito']);
+		$id = $this->_pedido(array(0 => 1), array('2000.01'));
+		$resultado = $this->Pago_model->iniciar_yape($id, $token);
+		$this->_ver('Con más de S/ 2000 no se envía ni aparta pares',
+			! $resultado['exito'] && $this->_cantidad($id) === 0 && $banco->cobros() === 1);
+
+		$id = $this->_pedido(array(0 => 1));
+		$malos = 0;
+
+		foreach (array(NULL, '', '123456', array('x'), str_repeat('a', 31).'"') as $malo)
+		{
+			$malos += $this->Pago_model->iniciar_yape($id, $malo)['exito'] ? 0 : 1;
+		}
+
+		$this->_ver('Un token con otro formato no se envía', $malos === 5 && $this->_cantidad($id) === 0 && $banco->cobros() === 1);
+
+		$banco = $this->_usar_falso('cortado');
+		$id = $this->_pedido(array(0 => 1));
+		$this->Pago_model->iniciar_yape($id, $token);
+		$this->Pago_model->actualizar($id);
+		$this->_ver('Yape cobró pero se cortó: lo encuentra y lo confirma',
+			$this->_leer($id)->estado === 'PAGADO' && $banco->cobros() === 1);
 	}
 
 	private function _probar_tarjeta_sin_respuesta()

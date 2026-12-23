@@ -111,11 +111,15 @@ class Pedido extends MY_Controller {
 			// Mercado Pago cambió la tarjeta por un token: es lo único que llega aquí.
 			// Si el navegador enviara un importe, se ignora
 			$resultado = $this->Pago_model->iniciar_tarjeta($pedido->id, array(
-				'token'  => $this->input->post('token_tarjeta'),
+				'token'  => $this->input->post('token_pago'),
 				'marca'  => $this->input->post('marca'),
 				'tipo'   => $this->input->post('tipo'),
 				'cuotas' => $this->input->post('cuotas')
 			));
+		}
+		elseif ($medio === 'YAPE' && $this->_tarjeta_activa())
+		{
+			$resultado = $this->Pago_model->iniciar_yape($pedido->id, $this->input->post('token_pago'));
 		}
 		elseif ($medio === 'MERCADO_PAGO' && $this->_tarjeta_activa())
 		{
@@ -202,7 +206,7 @@ class Pedido extends MY_Controller {
 		return $pedido;
 	}
 
-	// La tarjeta se ofrece solo si está encendida y tiene sus dos claves
+	// Tarjeta, Yape y Mercado Pago se ofrecen solo si están encendidos y con sus dos claves
 	private function _tarjeta_activa()
 	{
 		return $this->config->item('modo_tarjeta') === 'PRUEBAS'

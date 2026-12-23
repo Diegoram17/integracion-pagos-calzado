@@ -235,7 +235,27 @@
 
 	var aviso = document.getElementById('aviso-tarjeta');
 	var boton = document.querySelector('button[form="form-pago"]');
-	var pedido = false;
+	var yape = document.getElementById('yape');
+	var creado = false;
+	var sdk = null;
+
+	// Mercado Pago se carga una sola vez, y solo si el cliente elige tarjeta o Yape
+	function cargar() {
+		sdk = sdk || new Promise(function (listo, error) {
+			var guion = document.createElement('script');
+			guion.src = 'https://sdk.mercadopago.com/js/v2';
+			guion.onload = function () { listo(new window.MercadoPago(caja.dataset.llave, { locale: 'es-PE' })); };
+			guion.onerror = error;
+			document.head.appendChild(guion);
+		});
+		return sdk;
+	}
+
+	// Envía a la tienda el token, que vale para un solo cobro
+	function enviar(token) {
+		formulario.elements.token_pago.value = token;
+		formulario.submit();
+	}
 
 	function avisar(texto) {
 		aviso.textContent = texto;
@@ -246,8 +266,8 @@
 		avisar('No se pudo cargar el formulario de tarjeta. Recarga la página o paga con QR.');
 	}
 
-	function crear() {
-		new window.MercadoPago(caja.dataset.llave, { locale: 'es-PE' }).bricks().create('cardPayment', 'formulario-tarjeta', {
+	function crear(mp) {
+		return mp.bricks().create('cardPayment', 'formulario-tarjeta', {
 			// El importe es solo para mostrar: el servidor cobra el del pedido
 			initialization: { amount: Number(caja.dataset.importe), payer: { email: caja.dataset.correo } },
 			customization: {
@@ -261,34 +281,70 @@
 				onReady: function () { avisar(''); },
 				onError: function (error) { if (error.type === 'critical') fallo(); },
 				onSubmit: function (datos, extra) {
-					formulario.elements.token_tarjeta.value = datos.token;
 					formulario.elements.marca.value = datos.payment_method_id;
 					formulario.elements.tipo.value = extra.paymentTypeId;
 					formulario.elements.cuotas.value = datos.installments;
-					formulario.submit();
+					enviar(datos.token);
 
 					// No termina: el botón sigue ocupado hasta que cambie la página
 					return new Promise(function () {});
 				}
 			}
-		}).catch(fallo);
+		});
 	}
 
-	// Mercado Pago se carga solo si el cliente elige tarjeta
+	// Yape: el celular y el código van directo a Mercado Pago, que devuelve un token
+	function pagar_yape() {
+		var celular = document.getElementById('yape-celular');
+		var codigo = document.getElementById('yape-codigo');
+		var error = document.getElementById('yape-error');
+		var pagar = document.getElementById('yape-pagar');
+		// Los celulares de prueba de Mercado Pago empiezan en 1
+		var valido = /^9\d{8}$/.test(celular.value) || (yape.dataset.prueba && /^1{8}\d$/.test(celular.value));
+
+		function avisar_error(texto, campo) {
+			error.textContent = texto;
+			error.hidden = false;
+			pagar.disabled = false;
+			campo.focus();
+		}
+
+		error.hidden = true;
+		if (!valido) return avisar_error('El celular debe tener 9 dígitos y empezar en 9.', celular);
+		if (!/^\d{6}$/.test(codigo.value)) return avisar_error('El código debe tener 6 dígitos.', codigo);
+
+		pagar.disabled = true;
+		cargar().then(function (mp) {
+			return mp.yape({ phoneNumber: celular.value, otp: codigo.value }).create();
+		}).then(function (respuesta) {
+			if (!respuesta || !respuesta.id) throw new Error('Sin token');
+			enviar(respuesta.id);
+		}).catch(function () {
+			codigo.value = '';
+			avisar_error('No se pudo validar con Yape. Revisa tu celular y escribe un código nuevo.', codigo);
+		});
+	}
+
+	document.getElementById('yape-pagar').addEventListener('click', pagar_yape);
+	yape.addEventListener('keydown', function (evento) {
+		if (evento.key === 'Enter' && !document.getElementById('yape-pagar').disabled) {
+			evento.preventDefault();
+			pagar_yape();
+		}
+	});
+
 	function elegir() {
-		var con_tarjeta = formulario.elements.medio.value === 'TARJETA';
+		var medio = formulario.elements.medio.value;
 
-		caja.hidden = !con_tarjeta;
-		boton.hidden = con_tarjeta; // el formulario trae su propio botón
+		caja.hidden = medio !== 'TARJETA';
+		yape.hidden = medio !== 'YAPE';
+		boton.hidden = medio === 'TARJETA' || medio === 'YAPE'; // traen su propio botón
 
-		if (!con_tarjeta || pedido) return;
-		pedido = true;
+		if (medio === 'YAPE') cargar().catch(function () {});
 
-		var guion = document.createElement('script');
-		guion.src = 'https://sdk.mercadopago.com/js/v2';
-		guion.onload = crear;
-		guion.onerror = fallo;
-		document.head.appendChild(guion);
+		if (medio !== 'TARJETA' || creado) return;
+		creado = true;
+		cargar().then(crear).catch(fallo);
 	}
 
 	formulario.addEventListener('change', elegir);

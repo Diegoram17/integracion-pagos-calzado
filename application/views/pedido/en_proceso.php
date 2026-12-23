@@ -1,6 +1,6 @@
 <?php defined('BASEPATH') OR exit('No direct script access allowed'); ?>
 <?php $en_mercado_pago = $pago->metodo === 'MERCADO_PAGO'; ?>
-<h2 class="subtitulo"><?= $en_mercado_pago ? 'Pago en Mercado Pago' : 'Pago con tarjeta' ?></h2>
+<h2 class="subtitulo"><?= array('TARJETA' => 'Pago con tarjeta', 'YAPE' => 'Pago con Yape', 'MERCADO_PAGO' => 'Pago en Mercado Pago')[$pago->metodo] ?></h2>
 <?php if ($pago->estado !== 'PENDIENTE'): ?>
 	<div class="alert alert-warning">Este pago necesita revisión. No vuelvas a pagar.</div>
 <?php elseif ($en_mercado_pago && $pago->respuesta && $pago->vence_en > date('Y-m-d H:i:s')): ?>

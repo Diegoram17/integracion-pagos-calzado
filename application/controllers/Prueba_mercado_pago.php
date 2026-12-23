@@ -63,6 +63,17 @@ class Prueba_mercado_pago extends CI_Controller {
 			}
 		}
 
+		// En Yape decide el celular; el código de prueba siempre es 123456
+		foreach (array('111111111' => 'PAGADO', '111111113' => 'RECHAZADO') as $celular => $esperado)
+		{
+			$token = $this->_pedir_token('platforms/pci/yape/v1/payment', array('phoneNumber' => (string) $celular,
+				'otp' => '123456', 'requestId' => bin2hex(random_bytes(16))));
+			$cobro = $this->mercado_pago->crear('PRUEBA-'.bin2hex(random_bytes(8)), '10.00', 'PEN', NULL,
+				array('token' => $token, 'marca' => 'yape', 'tipo' => 'debit_card', 'cuotas' => 1, 'correo' => 'prueba@example.com'));
+			$this->_ver('Yape '.$celular.' queda '.$esperado, $cobro['exito'] && $cobro['datos']['estado'] === $esperado
+				&& ($esperado === 'PAGADO' OR strpos($cobro['datos']['motivo'], 'Yape') !== FALSE), $cobro);
+		}
+
 		$nada = $this->mercado_pago->buscar('PRUEBA-'.bin2hex(random_bytes(8)), date('Y-m-d H:i:s'));
 		$this->_ver('Una referencia sin orden responde NO_EXISTE', $nada['exito'] && $nada['datos']['estado'] === 'NO_EXISTE', $nada);
 
@@ -74,29 +85,32 @@ class Prueba_mercado_pago extends CI_Controller {
 	// En la tienda, el token lo pide el navegador: el servidor nunca ve la tarjeta
 	private function _cobrar($referencia, $titular)
 	{
-		$curl = curl_init('https://api.mercadopago.com/v1/card_tokens?public_key='.rawurlencode($this->config->item('mp_public_key')));
+		$token = $this->_pedir_token('v1/card_tokens', array(
+			'card_number'      => '5031755734530604',
+			'security_code'    => '123',
+			'expiration_month' => 11,
+			'expiration_year'  => 2030,
+			'cardholder'       => array('name' => $titular, 'identification' => array('type' => 'DNI', 'number' => '12345678'))
+		));
+
+		return $this->mercado_pago->crear($referencia, '10.00', 'PEN', NULL,
+			array('token' => $token, 'marca' => 'master', 'tipo' => 'credit_card', 'cuotas' => 1, 'correo' => 'prueba@example.com'));
+	}
+
+	// Hace lo que hará el navegador: cambia los datos de prueba por un token
+	private function _pedir_token($ruta, $datos)
+	{
+		$curl = curl_init('https://api.mercadopago.com/'.$ruta.'?public_key='.rawurlencode($this->config->item('mp_public_key')));
 		curl_setopt_array($curl, array(
 			CURLOPT_HTTPHEADER     => array('Content-Type: application/json'),
 			CURLOPT_RETURNTRANSFER => TRUE,
 			CURLOPT_TIMEOUT        => 20,
-			CURLOPT_POSTFIELDS     => json_encode(array(
-				'card_number'      => '5031755734530604',
-				'security_code'    => '123',
-				'expiration_month' => 11,
-				'expiration_year'  => 2030,
-				'cardholder'       => array('name' => $titular, 'identification' => array('type' => 'DNI', 'number' => '12345678'))
-			))
+			CURLOPT_POSTFIELDS     => json_encode($datos)
 		));
-		$tarjeta = json_decode((string) curl_exec($curl), TRUE);
+		$respuesta = json_decode((string) curl_exec($curl), TRUE);
 		curl_close($curl);
 
-		if (empty($tarjeta['id']))
-		{
-			return array('exito' => FALSE, 'mensaje' => 'No se obtuvo el token de la tarjeta.', 'datos' => array());
-		}
-
-		return $this->mercado_pago->crear($referencia, '10.00', 'PEN', NULL,
-			array('token' => $tarjeta['id'], 'marca' => 'master', 'tipo' => 'credit_card', 'cuotas' => 1, 'correo' => 'prueba@example.com'));
+		return isset($respuesta['id']) ? $respuesta['id'] : '';
 	}
 
 	// Si falla, muestra la respuesta, que no contiene claves ni tokens

@@ -159,6 +159,7 @@ class Mercado_pago implements Pasarela {
 		}
 
 		$detalle = isset($pago['status_detail']) ? $pago['status_detail'] : '';
+		$con_yape = isset($pago['payment_method']['id']) && $pago['payment_method']['id'] === 'yape';
 
 		// Solo se da por pagado o rechazado lo que se conoce; lo demás sigue pendiente
 		$estado = 'PENDIENTE';
@@ -184,13 +185,27 @@ class Mercado_pago implements Pasarela {
 			'moneda'      => isset($orden['currency']) ? $orden['currency'] : NULL,
 			'transaccion' => isset($pago['id']) ? $pago['id'] : NULL,
 			'pagado_en'   => date('Y-m-d H:i:s', isset($orden['last_updated_date']) ? strtotime($orden['last_updated_date']) : time()),
-			'motivo'      => $estado === 'RECHAZADO' ? $this->_motivo($detalle) : NULL
+			'motivo'      => $estado === 'RECHAZADO' ? $this->_motivo($detalle, $con_yape) : NULL
 		);
 	}
 
 	// Explica un rechazo al cliente
-	private function _motivo($detalle)
+	private function _motivo($detalle, $con_yape)
 	{
+		if ($con_yape)
+		{
+			$motivos = array(
+				'insufficient_amount'         => 'Tu Yape no tiene saldo suficiente.',
+				'amount_limit_exceeded'       => 'El importe supera tu límite de Yape.',
+				'required_call_for_authorize' => 'Yape pide que autorices la compra. Revisa tu app e intenta de nuevo.',
+				'bad_filled_card_data'        => 'Revisa tu celular y genera un código nuevo en Yape.',
+				'invalid_card_token'          => 'Genera un código nuevo en Yape e intenta otra vez.',
+				'max_attempts_exceeded'       => 'Superaste los intentos permitidos en Yape. Usa otra forma de pago.'
+			);
+
+			return isset($motivos[$detalle]) ? $motivos[$detalle] : 'Yape rechazó el pago. Prueba con otra forma de pago.';
+		}
+
 		$motivos = array(
 			'insufficient_amount'         => 'La tarjeta no tiene saldo suficiente.',
 			'card_insufficient_amount'    => 'La tarjeta no tiene saldo suficiente.',
