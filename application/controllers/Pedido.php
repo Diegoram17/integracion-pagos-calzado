@@ -247,7 +247,8 @@ class Pedido extends MY_Controller {
 
 		$this->load->view('pedido/ver', array(
 			'titulo'  => 'Pedido '.$pedido->codigo,
-			'paso'    => 3,
+			// Con el pago confirmado, los tres pasos quedan terminados
+			'paso'    => $pedido->estado === 'PAGADO' ? 4 : 3,
 			'privada' => TRUE,
 			'pedido'  => $pedido,
 			'pago'    => $pago,
