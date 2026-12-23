@@ -100,14 +100,28 @@ class Pedido extends MY_Controller {
 	{
 		$pedido = $this->_pedido_enviado();
 
-		if ($this->input->post('medio') !== 'QR')
+		$medio = $this->input->post('medio');
+
+		if ($medio === 'QR')
+		{
+			$resultado = $this->Pago_model->iniciar_qr($pedido->id);
+		}
+		elseif ($medio === 'TARJETA' && $this->_tarjeta_activa())
+		{
+			// Mercado Pago cambió la tarjeta por un token: es lo único que llega aquí.
+			// Si el navegador enviara un importe, se ignora
+			$resultado = $this->Pago_model->iniciar_tarjeta($pedido->id, array(
+				'token' => $this->input->post('token_tarjeta'),
+				'marca' => $this->input->post('marca'),
+				'tipo'  => $this->input->post('tipo')
+			));
+		}
+		else
 		{
 			$this->output->set_status_header(422);
 			$this->_ver_pedido($pedido, 'Elige una forma de pago disponible.');
 			return;
 		}
-
-		$resultado = $this->Pago_model->iniciar_qr($pedido->id);
 
 		if ( ! $resultado['exito'])
 		{
@@ -165,6 +179,13 @@ class Pedido extends MY_Controller {
 		return $pedido;
 	}
 
+	// La tarjeta se ofrece solo si está encendida y tiene sus dos claves
+	private function _tarjeta_activa()
+	{
+		return $this->config->item('modo_tarjeta') === 'PRUEBAS'
+			&& $this->config->item('mp_public_key') && $this->config->item('mp_access_token');
+	}
+
 	private function _en_simulador()
 	{
 		return $this->config->item('modo_qr') === 'SIMULADOR';
@@ -181,10 +202,16 @@ class Pedido extends MY_Controller {
 		$banco = NULL;
 
 		// Lo que sabe el banco simulado, solo para el panel de práctica
-		if ($pago && $pago->codigo_externo && $this->_en_simulador())
+		if ($pago && $pago->metodo === 'QR' && $pago->codigo_externo && $this->_en_simulador())
 		{
 			$consulta = $this->banco_qr->consultar($pago->codigo_externo);
 			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
+		}
+
+		// Explica por qué hay que pagar otra vez, también al volver más tarde
+		if ($aviso === '' && $pago && $pago->estado === 'RECHAZADO')
+		{
+			$aviso = $pago->motivo;
 		}
 
 		$this->_proteger_pagina();
@@ -197,6 +224,8 @@ class Pedido extends MY_Controller {
 			'pago'    => $pago,
 			'banco'   => $banco,
 			'aviso'   => $aviso,
+			// La Public Key puede verse en el navegador; el Access Token nunca sale del servidor
+			'llave'   => $this->_tarjeta_activa() ? $this->config->item('mp_public_key') : '',
 			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
 		));
 	}

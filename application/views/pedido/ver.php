@@ -4,6 +4,8 @@
 $pendiente = $pedido->estado === 'PENDIENTE';
 // Un intento anulado o rechazado permite elegir otra vez
 $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'RECHAZADO'), TRUE);
+// Tras un intento fallido con tarjeta, se deja elegida
+$con_tarjeta = $llave !== '' && $pago && $pago->metodo === 'TARJETA';
 ?>
 
 <div class="container seccion pt-0">
@@ -22,23 +24,35 @@ $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'R
 			<?php if ($pedido->estado === 'PAGADO'): ?>
 				<?php $this->load->view('pedido/pagado'); ?>
 			<?php elseif ($en_curso): ?>
-				<?php $this->load->view('pedido/qr'); ?>
+				<?php $this->load->view($pago->metodo === 'QR' ? 'pedido/qr' : 'pedido/en_proceso'); ?>
 			<?php elseif ($pendiente): ?>
 				<?= form_open('pedido/pagar', array('id' => 'form-pago'), array('token' => $pedido->token)) ?>
 					<fieldset class="medios">
 						<legend class="subtitulo">Elige cómo pagar</legend>
 						<label class="caja medio">
-							<input class="form-check-input" type="radio" name="medio" value="QR" required checked>
+							<input class="form-check-input" type="radio" name="medio" value="QR" required <?= $con_tarjeta ? '' : 'checked' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3M18 21h3M14 20v1"/></svg>
 							<span><strong>Pago con QR</strong><small>Escanea el código desde tu celular</small></span>
 						</label>
-						<label class="caja medio medio-inactivo">
-							<input class="form-check-input" type="radio" name="medio" value="TARJETA" disabled>
+						<label class="caja medio <?= $llave === '' ? 'medio-inactivo' : '' ?>">
+							<input class="form-check-input" type="radio" name="medio" value="TARJETA" <?= $llave === '' ? 'disabled' : '' ?> <?= $con_tarjeta ? 'checked' : '' ?>>
 							<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
-							<span><strong>Tarjeta de crédito o débito</strong><small>Disponible pronto</small></span>
+							<span><strong>Tarjeta de crédito o débito</strong><small><?= $llave === '' ? 'Disponible pronto' : 'En una sola cuota, con Mercado Pago' ?></small></span>
 						</label>
 					</fieldset>
+					<?php // Los llena tienda.js con lo que devuelve Mercado Pago ?>
+					<input type="hidden" name="token_tarjeta">
+					<input type="hidden" name="marca">
+					<input type="hidden" name="tipo">
 				<?= form_close() ?>
+				<?php if ($llave !== ''): ?>
+					<div class="caja" id="tarjeta" data-llave="<?= html_escape($llave) ?>" data-importe="<?= html_escape($pedido->total) ?>"
+						data-texto="Pagar <?= soles($pedido->total) ?>" data-correo="<?= html_escape($pedido->correo) ?>" hidden>
+						<p class="mb-0" id="aviso-tarjeta" role="status">Cargando el formulario de Mercado Pago.</p>
+						<div id="formulario-tarjeta"></div>
+					</div>
+					<noscript><p class="text-secondary">Para pagar con tarjeta, activa JavaScript en tu navegador.</p></noscript>
+				<?php endif; ?>
 				<p class="text-secondary mt-3 mb-0">Al tocar Pagar, apartamos tus pares por <?= (int) $this->config->item('minutos_reserva') ?> minutos.</p>
 			<?php endif; ?>
 		</section>

@@ -8,7 +8,7 @@ $pagado_en_banco = $banco && $banco['estado'] === 'PAGADO';
 <h2 class="subtitulo">Pago con QR</h2>
 
 <?php if ($vigente && $pago->codigo_externo): ?>
-	<div class="caja pago-qr" id="pago-qr" data-estado="<?= site_url('pedido/estado/'.$pedido->token) ?>">
+	<div class="caja pago-qr" data-estado="<?= site_url('pedido/estado/'.$pedido->token) ?>">
 		<img src="<?= html_escape($pago->respuesta) ?>" width="300" height="300" alt="Código QR de práctica por <?= soles($pago->monto) ?>">
 		<dl>
 			<dt>Importe</dt>

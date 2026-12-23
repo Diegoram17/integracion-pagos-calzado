@@ -182,9 +182,29 @@
 
 	if (!reloj) return;
 
-	// Pregunta al servidor si el pago cambió. Al cambiar, recarga y el servidor
-	// muestra el resultado; el navegador nunca decide que está pagado
-	var caja = document.getElementById('pago-qr');
+	var final = Date.now() + Number(reloj.dataset.segundos) * 1000;
+
+	function contar() {
+		var quedan = Math.max(0, Math.ceil((final - Date.now()) / 1000));
+		reloj.textContent = Math.floor(quedan / 60) + ':' + String(quedan % 60).padStart(2, '0');
+
+		if (quedan === 0) {
+			clearInterval(repetir);
+			// Un segundo más, para que el servidor ya lo considere vencido
+			setTimeout(function () { window.location.reload(); }, 1000);
+		}
+	}
+
+	var repetir = setInterval(contar, 1000);
+	contar();
+})();
+
+// Pago en curso, con QR o tarjeta: pregunta al servidor si cambió. Al cambiar, recarga
+// y el servidor muestra el resultado; el navegador nunca decide que está pagado
+(function () {
+	var caja = document.querySelector('[data-estado]');
+
+	if (!caja) return;
 
 	function preguntar() {
 		fetch(caja.dataset.estado, { cache: 'no-store' }).then(function (respuesta) {
@@ -203,20 +223,79 @@
 	}
 
 	setTimeout(preguntar, 3000);
+})();
 
-	var final = Date.now() + Number(reloj.dataset.segundos) * 1000;
+// Tarjeta: muestra el formulario de Mercado Pago. Número, vencimiento y código se
+// escriben en marcos suyos; la tienda solo recibe un token de un solo uso
+(function () {
+	var formulario = document.getElementById('form-pago');
+	var caja = document.getElementById('tarjeta');
 
-	function contar() {
-		var quedan = Math.max(0, Math.ceil((final - Date.now()) / 1000));
-		reloj.textContent = Math.floor(quedan / 60) + ':' + String(quedan % 60).padStart(2, '0');
+	if (!formulario || !caja) return;
 
-		if (quedan === 0) {
-			clearInterval(repetir);
-			// Un segundo más, para que el servidor ya lo considere vencido
-			setTimeout(function () { window.location.reload(); }, 1000);
-		}
+	var aviso = document.getElementById('aviso-tarjeta');
+	var boton = document.querySelector('button[form="form-pago"]');
+	var pedido = false;
+
+	function avisar(texto) {
+		aviso.textContent = texto;
+		aviso.hidden = texto === '';
 	}
 
-	var repetir = setInterval(contar, 1000);
-	contar();
+	function fallo() {
+		avisar('No se pudo cargar el formulario de tarjeta. Recarga la página o paga con QR.');
+	}
+
+	function crear() {
+		new window.MercadoPago(caja.dataset.llave, { locale: 'es-PE' }).bricks().create('cardPayment', 'formulario-tarjeta', {
+			// El importe es solo para mostrar: el servidor cobra el del pedido
+			initialization: { amount: Number(caja.dataset.importe), payer: { email: caja.dataset.correo } },
+			customization: {
+				paymentMethods: { maxInstallments: 1, types: { included: ['credit_card', 'debit_card'] } },
+				visual: {
+					texts: { formTitle: 'Datos de la tarjeta', formSubmit: caja.dataset.texto },
+					style: { customVariables: { baseColor: '#1d4ed8' } }
+				}
+			},
+			callbacks: {
+				onReady: function () { avisar(''); },
+				onError: function (error) { if (error.type === 'critical') fallo(); },
+				onSubmit: function (datos, extra) {
+					formulario.elements.token_tarjeta.value = datos.token;
+					formulario.elements.marca.value = datos.payment_method_id;
+					formulario.elements.tipo.value = extra.paymentTypeId;
+					formulario.submit();
+
+					// No termina: el botón sigue ocupado hasta que cambie la página
+					return new Promise(function () {});
+				}
+			}
+		}).catch(fallo);
+	}
+
+	// Mercado Pago se carga solo si el cliente elige tarjeta
+	function elegir() {
+		var con_tarjeta = formulario.elements.medio.value === 'TARJETA';
+
+		caja.hidden = !con_tarjeta;
+		boton.hidden = con_tarjeta; // el formulario trae su propio botón
+
+		if (!con_tarjeta || pedido) return;
+		pedido = true;
+
+		var guion = document.createElement('script');
+		guion.src = 'https://sdk.mercadopago.com/js/v2';
+		guion.onload = crear;
+		guion.onerror = fallo;
+		document.head.appendChild(guion);
+	}
+
+	formulario.addEventListener('change', elegir);
+
+	// Al volver con el botón Atrás, el token ya se usó: se empieza de nuevo
+	window.addEventListener('pageshow', function (evento) {
+		if (evento.persisted) window.location.reload();
+	});
+
+	elegir();
 })();
