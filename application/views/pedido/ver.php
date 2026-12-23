@@ -19,7 +19,9 @@ $en_curso = $pendiente && $pago && ! in_array($pago->estado, array('ANULADO', 'R
 				<div class="alert alert-warning" role="alert"><?= html_escape($aviso) ?></div>
 			<?php endif; ?>
 
-			<?php if ($en_curso): ?>
+			<?php if ($pedido->estado === 'PAGADO'): ?>
+				<?php $this->load->view('pedido/pagado'); ?>
+			<?php elseif ($en_curso): ?>
 				<?php $this->load->view('pedido/qr'); ?>
 			<?php elseif ($pendiente): ?>
 				<?= form_open('pedido/pagar', array('id' => 'form-pago'), array('token' => $pedido->token)) ?>

@@ -8,7 +8,7 @@ $pagado_en_banco = $banco && $banco['estado'] === 'PAGADO';
 <h2 class="subtitulo">Pago con QR</h2>
 
 <?php if ($vigente && $pago->codigo_externo): ?>
-	<div class="caja pago-qr">
+	<div class="caja pago-qr" id="pago-qr" data-estado="<?= site_url('pedido/estado/'.$pedido->token) ?>">
 		<img src="<?= html_escape($pago->respuesta) ?>" width="300" height="300" alt="Código QR de práctica por <?= soles($pago->monto) ?>">
 		<dl>
 			<dt>Importe</dt>
@@ -21,7 +21,7 @@ $pagado_en_banco = $banco && $banco['estado'] === 'PAGADO';
 			<dd class="mb-0" id="tiempo-qr" data-segundos="<?= (int) $segundos ?>"><?= sprintf('%d:%02d', intdiv($segundos, 60), $segundos % 60) ?></dd>
 		</dl>
 	</div>
-	<p class="text-secondary mt-3 mb-0">Tus pares están apartados hasta esa hora.</p>
+	<p class="text-secondary mt-3 mb-0">Tus pares están apartados hasta esa hora. Al pagar, esta página cambia sola.</p>
 <?php elseif ($vigente): ?>
 	<div class="alert alert-info">Estamos preparando tu QR. Recarga la página en unos segundos.</div>
 <?php elseif ($pago->estado === 'PENDIENTE'): ?>
@@ -34,7 +34,7 @@ $pagado_en_banco = $banco && $banco['estado'] === 'PAGADO';
 	<section class="caja practica" aria-labelledby="titulo-practica">
 		<h3 class="h6" id="titulo-practica">Panel de práctica</h3>
 		<?php if ($pagado_en_banco): ?>
-			<p class="mb-0">El banco simulado registró un pago de <strong><?= soles($banco['monto']) ?></strong>. La tienda todavía no lo confirma.</p>
+			<p class="mb-0">El banco simulado registró un pago de <strong><?= soles($banco['monto']) ?></strong>. El importe del pedido es <?= soles($pago->monto) ?>.</p>
 		<?php else: ?>
 			<p>Haz de cliente y paga desde el banco simulado. No se mueve dinero.</p>
 			<?= form_open('pedido/simular', array('class' => 'd-flex flex-wrap gap-2'), array('token' => $pedido->token)) ?>

@@ -75,6 +75,26 @@ class Pedido extends MY_Controller {
 		$this->_ver_pedido($pedido);
 	}
 
+	// La página pregunta aquí cada pocos segundos si cambió el pago.
+	// El estado sale del banco y de la base; el navegador solo lo muestra
+	public function estado($token = '')
+	{
+		$pedido = $this->Pedido_model->obtener_por_token($token);
+
+		if ($pedido === NULL)
+		{
+			show_404();
+		}
+
+		$this->Pago_model->actualizar($pedido->id);
+		$pago = $this->Pago_model->ultimo($pedido->id);
+
+		$this->_proteger_pagina();
+		$this->output
+			->set_content_type('application/json')
+			->set_output(json_encode(array('estado' => $pago ? $pago->estado : NULL)));
+	}
+
 	// Inicia el pago. El token viaja en el formulario, no en la dirección
 	public function pagar()
 	{
@@ -152,7 +172,11 @@ class Pedido extends MY_Controller {
 
 	private function _ver_pedido($pedido, $aviso = '')
 	{
+		// Primero el pago: si ya se pagó, sus pares no deben volver a la venta.
+		// Así también se confirma sin JavaScript o si el cliente vuelve después
+		$this->Pago_model->actualizar($pedido->id);
 		$this->Reserva_model->liberar_vencidas();
+		$pedido = $this->Pedido_model->obtener_por_token($pedido->token);
 		$pago = $this->Pago_model->ultimo($pedido->id);
 		$banco = NULL;
 
@@ -163,11 +187,7 @@ class Pedido extends MY_Controller {
 			$banco = $consulta['exito'] ? $consulta['datos'] : NULL;
 		}
 
-		// El token va en la dirección: no se comparte, no se indexa ni se guarda
-		$this->output
-			->set_header('Referrer-Policy: no-referrer')
-			->set_header('X-Robots-Tag: noindex, nofollow')
-			->set_header('Cache-Control: no-store');
+		$this->_proteger_pagina();
 
 		$this->load->view('pedido/ver', array(
 			'titulo'  => 'Pedido '.$pedido->codigo,
@@ -179,6 +199,15 @@ class Pedido extends MY_Controller {
 			'aviso'   => $aviso,
 			'detalle' => $this->Pedido_model->obtener_detalle($pedido->id)
 		));
+	}
+
+	// El token va en la dirección: no se comparte, no se indexa ni se guarda
+	private function _proteger_pagina()
+	{
+		$this->output
+			->set_header('Referrer-Policy: no-referrer')
+			->set_header('X-Robots-Tag: noindex, nofollow')
+			->set_header('Cache-Control: no-store');
 	}
 
 	// Líneas del carro. Si está vacío o falta stock, vuelve al carro, que explica el problema

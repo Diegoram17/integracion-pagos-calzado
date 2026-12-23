@@ -182,6 +182,28 @@
 
 	if (!reloj) return;
 
+	// Pregunta al servidor si el pago cambió. Al cambiar, recarga y el servidor
+	// muestra el resultado; el navegador nunca decide que está pagado
+	var caja = document.getElementById('pago-qr');
+
+	function preguntar() {
+		fetch(caja.dataset.estado, { cache: 'no-store' }).then(function (respuesta) {
+			if (!respuesta.ok) throw new Error('Respuesta ' + respuesta.status);
+			return respuesta.json();
+		}).then(function (datos) {
+			if (datos.estado !== 'PENDIENTE') {
+				window.location.reload();
+			} else {
+				setTimeout(preguntar, 3000);
+			}
+		}).catch(function () {
+			// Sin conexión se intenta otra vez, con más espera
+			setTimeout(preguntar, 6000);
+		});
+	}
+
+	setTimeout(preguntar, 3000);
+
 	var final = Date.now() + Number(reloj.dataset.segundos) * 1000;
 
 	function contar() {
