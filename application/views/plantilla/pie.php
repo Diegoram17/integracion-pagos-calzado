@@ -9,6 +9,7 @@
 				<a href="<?= site_url() ?>?categoria=trail">Trail</a>
 				<a href="<?= site_url() ?>?categoria=urbana">Urbana</a>
 				<a href="<?= site_url('carro') ?>">Carro</a>
+				<a href="<?= site_url('privacidad') ?>">Privacidad</a>
 			</nav>
 		</div>
 	</footer>

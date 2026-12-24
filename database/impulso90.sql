@@ -84,6 +84,9 @@ CREATE TABLE pedidos (
   -- Solo se liberan pares al pasar de ACTIVA a LIBERADA, así ocurre una sola vez
   reserva_estado ENUM('SIN_RESERVA','ACTIVA','LIBERADA','CONSUMIDA') NOT NULL DEFAULT 'SIN_RESERVA',
   reserva_vence_en DATETIME NULL,
+  -- Pasa una sola vez de SIN_ENVIAR a ENVIANDO: así no se repite el correo
+  correo_estado ENUM('SIN_ENVIAR','ENVIANDO','ENVIADO','ERROR') NOT NULL DEFAULT 'SIN_ENVIAR',
+  correo_en DATETIME NULL,
   creado_en DATETIME NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_pedidos_codigo (codigo),

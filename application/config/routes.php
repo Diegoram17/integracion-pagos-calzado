@@ -55,3 +55,4 @@ $route['translate_uri_dashes'] = FALSE;
 
 // Página de un producto: producto/nike-pegasus-41
 $route['producto/(:any)'] = 'tienda/producto/$1';
+$route['privacidad'] = 'tienda/privacidad';

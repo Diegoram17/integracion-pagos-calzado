@@ -107,6 +107,16 @@ class Tienda extends MY_Controller {
 		return $filtros['genero'] === '' ? $base : $base.' para '.($filtros['genero'] === 'varon' ? 'varón' : 'dama');
 	}
 
+	// Qué datos usa la tienda y para qué. El contacto es el correo de la tienda
+	public function privacidad()
+	{
+		$this->config->load('pagos');
+		$this->load->view('tienda/privacidad', array(
+			'titulo'   => 'Política de privacidad',
+			'contacto' => (string) $this->config->item('gmail_remitente')
+		));
+	}
+
 	// Detalle: producto/nike-pegasus-41
 	public function producto($slug = '')
 	{
