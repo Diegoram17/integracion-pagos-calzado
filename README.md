@@ -40,6 +40,7 @@ cuando nadie lo usa. Los pagos están en modo de prueba: usa datos inventados y 
 - **Tarjeta** de crédito o débito dentro de la tienda, hasta en 12 cuotas.
 - **Yape** con el celular y el código de aprobación, hasta S/ 2000.
 - **Mercado Pago** en su propia página, con regreso a la tienda.
+- **Correo de confirmación** con el resumen y el enlace del pedido.
 - **Reserva de stock** por 5 minutos al iniciar el pago.
 
 | Producto | Pago |
@@ -94,6 +95,8 @@ flowchart LR
   T --> I{{Interfaz Pasarela}}
   I --> P[Mercado Pago, API de Orders]
   C -->|datos de tarjeta y Yape| P
+  P -->|aviso firmado| T
+  T -->|correo del pedido| M[API de Gmail]
   G[GitHub: main] -->|despliegue automático| T
 ```
 
@@ -118,6 +121,7 @@ en variables de entorno.
 | Alguien cambia el precio en el navegador | Solo se reciben talla y cantidad; el total sale de la base |
 | El cliente paga y cierra la página | Mercado Pago avisa a la tienda, que comprueba la firma y consulta la orden |
 | El mismo aviso llega varias veces | Una clave única lo registra una sola vez, y un pago confirmado no se vuelve a procesar |
+| El correo falla o llega un aviso repetido | Se envía después de guardar el pago y una sola vez por pedido; si falla, el pedido sigue PAGADO |
 | Se corta la conexión después de cobrar | El pago queda PENDIENTE y se busca en Mercado Pago por su referencia; no se cobra otra vez |
 | Llega un pago cuando la reserva ya venció | Vuelve a tomar los pares si hay stock; si no, queda en revisión |
 | Usan la tienda para probar tarjetas robadas | Cada pedido admite cinco rechazos |
@@ -131,6 +135,8 @@ en variables de entorno.
 - Los datos de la tarjeta se escriben en campos de Mercado Pago y no pasan por el
   servidor de la tienda. El celular y el código de Yape tampoco.
 - Los avisos de pago llevan una firma HMAC-SHA256. Es la única dirección sin CSRF.
+- El correo no incluye el nombre que escribió el comprador, para que nadie use la
+  tienda para enviar mensajes a otros.
 - Un pago se confirma solo si coinciden la orden, el importe y la moneda.
 - Un límite de pedidos por conexión evita que un programa llene la base.
 - Las claves van en archivos que Git ignora o en variables de entorno.
@@ -211,12 +217,22 @@ Si usas otra carpeta, cambia `base_url` en `application/config/config.php`.
    | `MP_PUBLIC_KEY` | Public Key de prueba |
    | `MP_ACCESS_TOKEN` | Access Token de prueba |
    | `MP_FIRMA_SECRETA` | Clave secreta de los avisos, del paso 5 |
+   | `GMAIL_CLIENTE_ID` | ID de cliente de Google, del paso 6 |
+   | `GMAIL_CLIENTE_SECRETO` | Secreto de ese cliente |
+   | `GMAIL_PERMISO` | Permiso de larga duración (refresh token) |
+   | `GMAIL_REMITENTE` | Dirección de Gmail de la tienda |
 
 4. Despliega. Después, cada cambio en `main` actualiza la tienda.
 
 5. En Mercado Pago, abre la aplicación y entra a **Webhooks**. En modo de prueba,
    escribe `https://TU-DOMINIO/index.php/aviso/mercado_pago`, elige el evento
    **Order (Mercado Pago)** y guarda. Copia la clave secreta en `MP_FIRMA_SECRETA`.
+
+6. Para el correo, usa una cuenta de Gmail solo para la tienda. En Google Cloud,
+   activa la API de Gmail, crea un cliente OAuth y autorízalo solo con el permiso
+   `gmail.send`. Pasa la app a producción antes de autorizarla: en modo de prueba,
+   el permiso vence a los 7 días. Google pide para eso la dirección de la tienda y la
+   de su política de privacidad, `/index.php/privacidad`. Sin estos datos, la tienda no envía correos.
 
 Una base creada antes de estos cambios necesita los archivos de
 `database/cambios`, en este orden y con el usuario `root`:
@@ -226,6 +242,7 @@ Una base creada antes de estos cambios necesita los archivos de
 | `hu-03-intentos-pedido.sql` | Antes de publicar |
 | `hu-07-pasarela.sql` | Antes de publicar |
 | `hu-07-quitar-qr.sql` | Después de publicar |
+| `hu-18-correo.sql` | Antes de publicar |
 
 ## Probar un pago
 
@@ -246,6 +263,7 @@ Con MySQL encendido, desde la carpeta del proyecto y de una en una:
 ```
 C:\xampp\php\php.exe index.php prueba_reserva
 C:\xampp\php\php.exe index.php prueba_pago
+C:\xampp\php\php.exe index.php prueba_correo
 C:\xampp\php\php.exe index.php prueba_mercado_pago
 ```
 
@@ -253,10 +271,11 @@ C:\xampp\php\php.exe index.php prueba_mercado_pago
 |---|---|
 | `prueba_reserva` | Totales, vencimiento y seis clientes a la vez por el último par |
 | `prueba_pago` | Cobros, rechazos, importes distintos, avisos falsos o repetidos y seis clics a la vez, sin internet |
+| `prueba_correo` | Contenido del correo, envío único y fallos, sin enviar nada |
 | `prueba_mercado_pago` | Cobros reales en el modo de prueba; necesita internet y las claves |
 
 Usan un producto oculto y borran sus datos al terminar. GitHub Actions
-ejecuta las dos primeras en cada pull request, con la misma imagen de Docker que se
+ejecuta las tres primeras en cada pull request, con la misma imagen de Docker que se
 publica.
 
 ## Estructura
@@ -265,8 +284,8 @@ publica.
 |---|---|
 | `application/controllers` | Tienda, carro, pedido, avisos de pago y pruebas de consola |
 | `application/models` | Productos, pedidos, reservas y pagos |
-| `application/libraries` | Carro, interfaz `Pasarela`, Mercado Pago y firma de los avisos |
-| `application/views` | Páginas |
+| `application/libraries` | Carro, interfaz `Pasarela`, Mercado Pago, firma de los avisos y correo |
+| `application/views` | Páginas y correo |
 | `assets` | Estilos, JavaScript y fotos |
 | `database` | Tablas y datos iniciales |
 | `docs` | Seguridad y capturas |

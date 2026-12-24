@@ -20,7 +20,7 @@ class Pago_model extends CI_Model {
 	{
 		parent::__construct();
 		$this->load->model('Reserva_model');
-		$this->load->library('mercado_pago');
+		$this->load->library(array('mercado_pago', 'correo_pedido'));
 	}
 
 	// Último intento del pedido, o NULL si todavía no hay ninguno
@@ -348,7 +348,12 @@ class Pago_model extends CI_Model {
 			return $this->_respuesta(FALSE, 'No se pudo guardar la confirmación. Se intentará de nuevo.');
 		}
 
-		if ($estado !== 'PAGADO')
+		if ($estado === 'PAGADO')
+		{
+			// Con todo guardado: si el correo falla o demora, el pago ya está confirmado
+			$this->correo_pedido->enviar($pedido->id);
+		}
+		else
 		{
 			log_message('error', 'Pago '.$pago->referencia.' en '.$estado.': '.$motivo);
 		}

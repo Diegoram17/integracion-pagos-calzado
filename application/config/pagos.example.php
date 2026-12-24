@@ -21,3 +21,10 @@ $config['mp_access_token'] = getenv('MP_ACCESS_TOKEN') ?: '';
 // Clave secreta de los avisos de pago (Tus integraciones > la aplicacion > Webhooks).
 // Sin ella no se acepta ningun aviso; el pago se confirma al abrir el pedido
 $config['mp_firma_secreta'] = getenv('MP_FIRMA_SECRETA') ?: '';
+
+// Correo del pedido, con la API de Gmail (Google Cloud, permiso gmail.send).
+// Usa una cuenta solo para la tienda. Si falta un dato, no se envian correos
+$config['gmail_cliente_id'] = getenv('GMAIL_CLIENTE_ID') ?: '';
+$config['gmail_cliente_secreto'] = getenv('GMAIL_CLIENTE_SECRETO') ?: '';
+$config['gmail_permiso'] = getenv('GMAIL_PERMISO') ?: ''; // refresh token
+$config['gmail_remitente'] = getenv('GMAIL_REMITENTE') ?: ''; // la direccion de Gmail

@@ -22,6 +22,7 @@ abstract class Prueba_Controller extends CI_Controller {
 
 		$this->load->model(array('Pedido_model', 'Producto_model', 'Reserva_model', 'Pago_model'));
 		$this->marca = strtoupper(get_class($this));
+		$this->config->set_item('gmail_permiso', ''); // ninguna prueba envía correos de verdad
 	}
 
 	// Las comprobaciones de cada prueba

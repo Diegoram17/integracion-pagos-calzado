@@ -41,3 +41,7 @@ jobs:
       - name: Pagos
         if: always()
         run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_pago
+
+      - name: Correo del pedido
+        if: always()
+        run: docker run --rm --network host -e CI_ENV=development -e DB_HOST=127.0.0.1 tienda php index.php prueba_correo
